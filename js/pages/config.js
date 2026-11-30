@@ -56,9 +56,11 @@ const BUTTON_MAP_BYTES = 26 * 4;
 // 多配置（与固件 Config/config.h 的 Group 13 / 14 一致）
 //   13 system_global（4 字节）：[active_profile, shortcut_switch_enable, 0, 0]
 //   14 profile_meta（32 字节）：UTF-8 定长配置名，name[0] != 0 且 name[31] == 0
+//   15 profile_advanced（4 字节）：[jit_enable, 0, 0, 0]（每套配置独立，默认 0 关闭）
 //--------------------------------------------------------------------+
 const CONFIG_GROUP_SYSTEM_GLOBAL = 13;
 const CONFIG_GROUP_PROFILE_META = 14;
+const CONFIG_GROUP_PROFILE_ADVANCED = 15;
 const PROFILE_COUNT = 4;
 const PROFILE_NAME_BYTES = 32;
 // 可用 UTF-8 字节数：留 1 字节给结尾的 0x00（固件校验 name[31] == 0）
@@ -136,6 +138,7 @@ const model = {
     shortcutEnable: true,             // 手柄快捷键盲切总开关（默认开启）
     profileNames: [...DEFAULT_PROFILE_NAMES], // 4 套配置名（0x1C 与组 14 共同维护）
     profileName: DEFAULT_PROFILE_NAMES[0],    // 当前激活配置的编辑态名称（对应组 14）
+    jitEnable: false,                         // 当前激活配置的极速晚装填开关（对应组 15，默认关闭）
     port: '未连接',
     device: { variant: '-', api: '-', fw: '-' },
 };
@@ -214,6 +217,9 @@ async function readAllConfigs() {
         });
     }
 
+    // 组 15 可能在老固件中不存在：读前先回落默认关闭，避免切槽或连老固件时残留旧值
+    model.jitEnable = false;
+
     // 串行逐组读取：msp.request() 按命令码匹配响应，同命令不能并发，
     //  否则两帧 CONFIG_GET 会互相"抢走"对方的响应。
     for (const g of groups) {
@@ -226,6 +232,7 @@ async function readAllConfigs() {
             else if (g.id === GROUP_BUTTON_MAP) parseButtonMap(data);
             else if (g.id === CONFIG_GROUP_SYSTEM_GLOBAL) parseSystemGlobal(data);
             else if (g.id === CONFIG_GROUP_PROFILE_META) parseProfileMeta(data);
+            else if (g.id === CONFIG_GROUP_PROFILE_ADVANCED) parseProfileAdvanced(data);
             else if (g.id >= MACRO_GROUP_BASE && g.id < MACRO_GROUP_BASE + MACRO_SLOT_COUNT) parseMacroSlot(data, g.id - MACRO_GROUP_BASE);
         }
     }
@@ -406,6 +413,16 @@ function parseProfileMeta(data) {
     );
     model.profileName = name;
     model.profileNames[model.activeProfile] = name;
+}
+
+// 组 15：当前激活配置的高级运行时策略 [jit_enable, 0, 0, 0]
+function parseProfileAdvanced(data) {
+    if (!data || data.length < 4) {
+        console.warn(`profile_advanced 负载长度异常（${data ? data.length : 0} 字节，期望 4），按默认关闭处理`);
+        model.jitEnable = false;
+        return;
+    }
+    model.jitEnable = data[0] !== 0;
 }
 
 /**
@@ -663,6 +680,19 @@ async function saveAll() {
     if (dirty.has(CONFIG_GROUP_PROFILE_META)) {
         const ok = await mspRequest(MSP_CMD.CONFIG_SET, [CONFIG_GROUP_PROFILE_META, ...encodeProfileMetaBytes(model.profileName)]);
         if (!ok) throw new Error('写入配置名称失败');
+    }
+
+    // 独立配置层（组 15）：当前套的 JIT 晚装填开关。4 字节，reserved 必须补 0。
+    if (dirty.has(CONFIG_GROUP_PROFILE_ADVANCED)) {
+        const payload = [
+            CONFIG_GROUP_PROFILE_ADVANCED,
+            model.jitEnable ? 1 : 0,
+            0,
+            0,
+            0,
+        ];
+        const ok = await mspRequest(MSP_CMD.CONFIG_SET, payload);
+        if (!ok) throw new Error('写入极速晚装填（JIT）设置失败');
     }
 
     const okSave = await mspRequest(MSP_CMD.CONFIG_SAVE);
@@ -1078,6 +1108,7 @@ function snapshotCurrentProfile() {
         deadzoneRight: model.deadzoneRight,
         invertMask: model.invertMask,
         debounceMs: model.debounceMs,
+        jitEnable: !!model.jitEnable,
         buttonMap: [...model.buttonMap],
         macros: model.macros.map(cloneMacroSlot),
     };
@@ -1291,6 +1322,16 @@ function buildImportModules(inspected, sourceSlot) {
             model.deadzoneRight = s.deadzoneRight;
             model.invertMask = s.invertMask;
             model.debounceMs = s.debounceMs;
+        },
+    });
+
+    modules.push({
+        key: 'advanced',
+        groupId: CONFIG_GROUP_PROFILE_ADVANCED,
+        label: `极速晚装填 JIT（${profile.jitEnable ? '开启' : '关闭'}）`,
+        checked: true,
+        apply: () => {
+            model.jitEnable = !!profile.jitEnable;
         },
     });
 
@@ -1698,7 +1739,48 @@ function buildProfileCard() {
         + '顶部下拉框与槽位卡片会立即同步显示。';
     card.appendChild(nameHint);
 
-    //--- 3) 手柄快捷键盲切总开关
+    //--- 3) 当前配置独立的极速晚装填（JIT）开关（组 15）
+    const jitRow = document.createElement('div');
+    jitRow.className = 'config-row';
+
+    const jitLabel = document.createElement('span');
+    jitLabel.className = 'config-label';
+    jitLabel.textContent = '极速晚装填 (JIT)';
+    jitRow.appendChild(jitLabel);
+
+    const jitInputBox = document.createElement('div');
+    jitInputBox.className = 'config-input';
+
+    const jitWrap = document.createElement('label');
+    jitWrap.className = 'profile-switch';
+
+    const jitInput = document.createElement('input');
+    jitInput.type = 'checkbox';
+    jitInput.checked = !!model.jitEnable;
+
+    const jitText = document.createElement('span');
+    jitText.className = 'profile-switch-text';
+    jitText.textContent = jitInput.checked ? '已开启（极速模式）' : '已关闭（兼容模式）';
+
+    jitInput.addEventListener('change', () => {
+        model.jitEnable = jitInput.checked;
+        jitText.textContent = jitInput.checked ? '已开启（极速模式）' : '已关闭（兼容模式）';
+        markDirty(CONFIG_GROUP_PROFILE_ADVANCED);
+    });
+
+    jitWrap.appendChild(jitInput);
+    jitWrap.appendChild(jitText);
+    jitInputBox.appendChild(jitWrap);
+    jitRow.appendChild(jitInputBox);
+    card.appendChild(jitRow);
+
+    const jitHint = document.createElement('p');
+    jitHint.className = 'placeholder-text';
+    jitHint.textContent = '仅作用于当前配置槽位（默认关闭）。开启后启用数字 PLL 踩点晚装填以压低采样到发包的端到端延迟；'
+        + '若接老旧扩展坞/主机出现兼容异常可关闭退回兼容模式，切换配置即时生效。';
+    card.appendChild(jitHint);
+
+    //--- 4) 手柄快捷键盲切总开关
     const swRow = document.createElement('div');
     swRow.className = 'config-row';
 

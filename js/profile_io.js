@@ -192,6 +192,7 @@ function snapshotProfile(raw, fallbackName) {
             invertMask: clampInt(p.invertMask, 0, INVERT_MASK_ALL, 0),
             debounceMs: clampInt(p.debounceMs, 0, DEBOUNCE_MAX, DEBOUNCE_DEFAULT),
         },
+        jitEnable: !!p.jitEnable,
         buttonMap: snapshotButtonMap(p.buttonMap),
         macros: snapshotMacros(p.macros),
     };
@@ -590,10 +591,20 @@ function parseProfile(raw, index, warnings) {
 
     const validMacroCount = macroList.reduce((n, e) => n + (e.valid ? 1 : 0), 0);
 
+    let jitEnable = false;
+    if (p && typeof p.jitEnable === 'boolean') {
+        jitEnable = p.jitEnable;
+    } else if (p && (p.jitEnable === 0 || p.jitEnable === 1)) {
+        jitEnable = p.jitEnable === 1;
+    } else if (p && p.jitEnable !== undefined && p.jitEnable !== null) {
+        warnings.push(`配置 ${index + 1} 的 jitEnable 取值非法（需 true / false），已按关闭处理`);
+    }
+
     return {
         index,
         name: truncateProfileName(p ? p.name : '', fallbackName),
         gamepadSettings: parseGamepadSettings(p && p.gamepadSettings, index, warnings),
+        jitEnable,
         buttonMap: parseButtonMap(p && p.buttonMap, index, warnings),
         macros,
         macroList,
