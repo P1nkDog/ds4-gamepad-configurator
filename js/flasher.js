@@ -5,6 +5,7 @@
  * 烧录流程：识别芯片 → (解除保护) → 擦除 → ISP密钥 → 写入 → 校验 → 重置
  */
 
+import { t } from './i18n/index.js';
 import {
     CFG_MASK_ALL,
     CFG_MASK_RDPR_USER_DATA_WPR,
@@ -55,7 +56,7 @@ export class WchIspFlasher {
      * @returns {Promise<object>} 芯片信息
      */
     async connect(progress) {
-        this.log('识别芯片...');
+        this.log(t('flasher.identifying'));
         this.emitProgress({ phase: 'identify', done: 0, total: 1, message: 'Identifying chip' }, progress);
         const ident = await transfer(this.transport, commandIdentify());
         assertOk(ident, 'identify');
@@ -66,7 +67,10 @@ export class WchIspFlasher {
         const chipId = ident.payload[0];
         const deviceType = ident.payload[1];
         const chip = this.chipDb.find(chipId, deviceType);
-        this.log(`芯片 ID: 0x${chipId.toString(16).padStart(2, '0')}, 设备类型: 0x${deviceType.toString(16).padStart(2, '0')}`);
+        this.log(t('flasher.chipIdLine', {
+            chipId: chipId.toString(16).padStart(2, '0'),
+            deviceType: deviceType.toString(16).padStart(2, '0'),
+        }));
         this.emitProgress({ phase: 'identify', done: 1, total: 1, message: chipDisplayName(chip, chipId, deviceType) }, progress);
 
         const config = await this.readConfig(CFG_MASK_ALL, progress);
@@ -86,9 +90,11 @@ export class WchIspFlasher {
             config: explainConfig(config.slice(2), chip?.configRegisters),
         };
 
-        this.log(`连接成功: ${this.info.name}`);
+        this.log(t('flasher.connected', { name: this.info.name }));
         this.log(`UID: ${hex(uid)}`);
-        this.log(`代码 Flash 保护: ${codeFlashProtected ? '是' : '否'}`);
+        this.log(t('flasher.codeProtect', {
+            state: codeFlashProtected ? t('flasher.yes') : t('flasher.no'),
+        }));
         return this.info;
     }
 
@@ -117,7 +123,7 @@ export class WchIspFlasher {
     async unprotect(force = false, progress) {
         const info = await this.ensureConnected();
         if (!force && !info.codeFlashProtected) return;
-        this.log('解除代码保护...');
+        this.log(t('flasher.unprotecting'));
         this.emitProgress({ phase: 'unprotect', done: 0, total: 1 }, progress);
 
         const resp = await transfer(this.transport, commandReadConfig(CFG_MASK_RDPR_USER_DATA_WPR));
@@ -139,14 +145,14 @@ export class WchIspFlasher {
      * "transfer error"——这是预期行为（设备正在重启），不算失败。
      */
     async reset(reason = 1, progress) {
-        this.log('重置设备...');
+        this.log(t('flasher.resetting'));
         this.emitProgress({ phase: 'reset', done: 0, total: 1 }, progress);
         try {
             const resp = await transfer(this.transport, commandIspEnd(reason), 1000);
             assertOk(resp, 'isp_end');
         } catch (err) {
             // 设备已重启、USB 断开，读不到响应属正常现象
-            this.log('设备已重启（USB 断开，读不到 ISP_END 响应，属正常）');
+            this.log(t('flasher.resetDisconnected'));
         }
         this.emitProgress({ phase: 'reset', done: 1, total: 1 }, progress);
     }
@@ -171,7 +177,7 @@ export class WchIspFlasher {
             : Math.ceil(bytesOrSectors / SECTOR_SIZE);
         sectors = Math.max(minEraseSectorNumber(info.chip, info.deviceType), sectors);
 
-        this.log(`擦除 ${sectors} 个扇区...`);
+        this.log(t('flasher.erasing', { sectors }));
         this.emitProgress({ phase: 'erase', done: 0, total: sectors * SECTOR_SIZE, message: 'Erasing' }, progress);
         const resp = await transfer(this.transport, commandErase(sectors), 5000);
         assertOk(resp, 'erase');
@@ -195,13 +201,13 @@ export class WchIspFlasher {
         }
 
         await this.beginIspKey();
-        this.log('写入固件...');
+        this.log(t('flasher.writing'));
         await this.writeCode(data, options.progress);
-        this.log(`写入完成: ${data.length} 字节`);
+        this.log(t('flasher.writeDone', { bytes: data.length }));
 
         if (options.verify !== false) {
             await this.beginIspKey();
-            this.log('校验数据...');
+            this.log(t('flasher.verifying'));
             await this.verifyCode(data, options.progress);
         }
 
@@ -209,7 +215,7 @@ export class WchIspFlasher {
             await this.reset(1, options.progress);
         }
 
-        this.log(`烧录完成: ${info.name}`);
+        this.log(t('flasher.flashDone', { name: info.name }));
         return info;
     }
 
@@ -220,7 +226,7 @@ export class WchIspFlasher {
         const info = await this.ensureConnected(options.progress);
         const data = await this.firmwareData(input, options);
         await this.beginIspKey();
-        this.log('校验数据...');
+        this.log(t('flasher.verifying'));
         await this.verifyCode(data, options.progress);
         return info;
     }
@@ -240,7 +246,10 @@ export class WchIspFlasher {
                 assertOk(resp, `program 0x${address.toString(16)}`);
                 assertProgramStatus(resp, address);
             } catch (err) {
-                throw new Error(`写入失败 @0x${address.toString(16)}: ${err.message}`);
+                throw new Error(t('flasher.writeFailedAt', {
+                    address: address.toString(16),
+                    message: err.message,
+                }));
             }
             address += chunk.length;
             this.emitProgress({ phase: 'write', done: address, total: data.length, address }, progress);
@@ -268,7 +277,10 @@ export class WchIspFlasher {
                     throw new Error(`Verify failed at 0x${address.toString(16)}`);
                 }
             } catch (err) {
-                throw new Error(`校验失败 @0x${address.toString(16)}: ${err.message}`);
+                throw new Error(t('flasher.verifyFailedAt', {
+                    address: address.toString(16),
+                    message: err.message,
+                }));
             }
             address += chunk.length;
             this.emitProgress({ phase: 'verify', done: address, total: data.length, address }, progress);
@@ -424,11 +436,13 @@ export class WchIspFlasher {
     async firmwareData(input, options = {}) {
         const image = await this.normalizeFirmware(input);
         if (image.data.length === 0) {
-            throw new Error('Firmware image is empty (固件镜像为空)');
+            throw new Error(t('flasher.emptyImage'));
         }
         const baseAddress = options.baseAddress ?? image.baseAddress ?? 0;
         if (baseAddress !== 0) {
-            throw new Error(`仅支持从地址 0 开始的固件，当前固件基地址为 0x${baseAddress.toString(16)}`);
+            throw new Error(t('flasher.baseAddressZeroOnly', {
+                baseAddress: baseAddress.toString(16),
+            }));
         }
         return options.pad === false ? image.data : padToSector(image.data);
     }

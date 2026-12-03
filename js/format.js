@@ -3,6 +3,8 @@
  * 移植自 wchisp-web/src/format.ts
  */
 
+import { t } from './i18n/index.js';
+
 // 扁平化后的固件镜像上限：超过基本可判定是选了带 RAM 段的 ELF
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
 
@@ -160,10 +162,10 @@ function segmentsToImage(segments, format) {
     // 带 RAM 段的 ELF（例如 0x20000000 起始的 .data）会算出巨大的空洞区间，
     // 这里直接拦下，避免分配上百 MB 的数组后才发现烧不进去
     if (max - min > MAX_IMAGE_BYTES) {
-        throw new Error(
-            `固件地址范围过大（0x${min.toString(16)} ~ 0x${max.toString(16)}），` +
-            '可能是包含 RAM 段的 ELF，请改用 .hex 或 .bin'
-        );
+        throw new Error(t('format.elfRangeTooLarge', {
+            min: min.toString(16),
+            max: max.toString(16),
+        }));
     }
 
     const data = new Uint8Array(max - min);

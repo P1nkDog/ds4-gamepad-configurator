@@ -4,6 +4,8 @@
  * 默认 VID: 0x4348 / 0x1a86，PID: 0x55e0（WCH ISP 设备）
  */
 
+import { t } from './i18n/index.js';
+
 export class WebUsbTransport {
     static DEFAULT_VENDOR_IDS = [0x4348, 0x1a86];
     static DEFAULT_PRODUCT_ID = 0x55e0;
@@ -26,7 +28,7 @@ export class WebUsbTransport {
      */
     static async request(options = {}) {
         const usb = navigator.usb;
-        if (!usb) throw new Error('此浏览器不支持 WebUSB API');
+        if (!usb) throw new Error(t('webusb.unsupported'));
 
         const vendorIds = options.vendorIds ?? WebUsbTransport.DEFAULT_VENDOR_IDS;
         const productId = options.productId ?? WebUsbTransport.DEFAULT_PRODUCT_ID;
@@ -43,7 +45,7 @@ export class WebUsbTransport {
      */
     static async openPaired(options = {}) {
         const usb = navigator.usb;
-        if (!usb) throw new Error('此浏览器不支持 WebUSB API');
+        if (!usb) throw new Error(t('webusb.unsupported'));
 
         const vendorIds = options.vendorIds ?? WebUsbTransport.DEFAULT_VENDOR_IDS;
         const productId = options.productId ?? WebUsbTransport.DEFAULT_PRODUCT_ID;
@@ -79,7 +81,7 @@ export class WebUsbTransport {
                 throw Object.assign(
                     new Error(
                         `Failed to select USB configuration ${this.configurationValue}; is the bootloader running? ` +
-                        `(请检查 Bootloader 是否已运行及 WinUSB 驱动状态) ${detail}`
+                        t('webusb.openHint', { detail })
                     ),
                     { cause: error }
                 );
