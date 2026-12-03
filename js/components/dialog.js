@@ -3,6 +3,8 @@
  * 提供消息提示与确认对话框
  */
 
+import { t } from '../i18n/index.js';
+
 let overlay = null;
 let titleEl = null;
 let bodyEl = null;
@@ -41,7 +43,7 @@ export function showConfirm(title, body) {
 
         const cancelBtn = document.createElement('button');
         cancelBtn.className = 'btn-primary';
-        cancelBtn.textContent = '取消';
+        cancelBtn.textContent = t('common.cancel');
         cancelBtn.addEventListener('click', () => {
             hide();
             resolve(false);
@@ -49,7 +51,7 @@ export function showConfirm(title, body) {
 
         const okBtn = document.createElement('button');
         okBtn.className = 'btn-primary';
-        okBtn.textContent = '确定';
+        okBtn.textContent = t('common.ok');
         okBtn.addEventListener('click', () => {
             hide();
             resolve(true);
@@ -76,7 +78,7 @@ export function showMessage(title, body) {
 
         const okBtn = document.createElement('button');
         okBtn.className = 'btn-primary';
-        okBtn.textContent = '确定';
+        okBtn.textContent = t('common.ok');
         okBtn.addEventListener('click', () => {
             hide();
             resolve();

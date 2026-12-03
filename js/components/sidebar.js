@@ -1,7 +1,9 @@
 /**
  * sidebar.js - 侧边栏组件
- * 渲染主导航（垂直发光 Radio）与主题切换
+ * 渲染主导航（垂直发光 Radio）、主题切换与双语切换开关
  */
+
+import { onLangChange, t, toggleLang } from '../i18n/index.js';
 
 const THEME_STORAGE_KEY = 'ds4-theme';
 
@@ -102,4 +104,28 @@ export function initTheme() {
             applyTheme(theme);
         });
     }
+}
+
+/**
+ * 同步语言切换按钮的文本与无障碍提示
+ * @param {HTMLButtonElement} btn
+ */
+function syncLangSwitchBtn(btn) {
+    if (!btn) return;
+    btn.textContent = t('lang.toggleText');
+    btn.setAttribute('aria-label', t('lang.toggleLabel'));
+    btn.setAttribute('title', t('lang.toggleTitle'));
+}
+
+/**
+ * 初始化左下角语言切换按钮（不刷新页面切换中英文）
+ */
+export function initLangSwitch() {
+    const btn = document.getElementById('lang-switch-btn');
+    if (!btn) return;
+    syncLangSwitchBtn(btn);
+    btn.addEventListener('click', () => {
+        toggleLang();
+    });
+    onLangChange(() => syncLangSwitchBtn(btn));
 }
