@@ -10,6 +10,7 @@
 import { renderTabBar, setActiveTab } from '../components/tabs.js';
 import { showConfirm, showMessage } from '../components/dialog.js';
 import { parseFirmware, readFirmwareFile } from '../format.js';
+import { t } from '../i18n/index.js';
 
 const FLASHER_VERSION = 'v0.2.0';
 const WCH_ISP_VENDOR_IDS = [0x4348, 0x1a86];
@@ -39,9 +40,27 @@ let firmwareCache = null;          // 固件清单数组（来自 firmware/manif
 let selectedFirmwareFile = null;   // 当前选中的在线固件文件名
 let selectedLocalFile = null;      // 当前选中的本地固件 File（跨 Tab 保持）
 let selectedLocalMeta = null;      // 解析后的本地固件元数据 { image, error }
+const flashOptionsState = {
+    erase: true,
+    verify: true,
+    reset: true,
+    unprotect: false,
+};
 
-// 日志（跨渲染保留）
+// 日志（跨渲染保留；历史条目保持写入时的语言）
 const logLines = [];
+
+export function isFlashBusy() {
+    return isBusy;
+}
+
+function escapeHtml(str) {
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
 
 //--------------------------------------------------------------------+
 // 日志与进度
@@ -65,17 +84,17 @@ async function copyTextToClipboard(text) {
     ta.select();
     const ok = document.execCommand('copy');
     document.body.removeChild(ta);
-    if (!ok) throw new Error('浏览器不支持自动复制');
+    if (!ok) throw new Error(t('flash.errClipboard'));
 }
 
 function buildLogSectionHtml() {
     return `
         <div class="log-panel">
             <div class="log-toolbar">
-                <span class="log-toolbar-title">运行日志 <span class="log-count" id="flash-log-count">${logLines.length} 条</span></span>
+                <span class="log-toolbar-title">${escapeHtml(t('flash.logTitle'))} <span class="log-count" id="flash-log-count">${escapeHtml(t('flash.logCount', { count: logLines.length }))}</span></span>
                 <div class="log-toolbar-actions">
-                    <button type="button" class="btn-ghost btn-log-tool" id="btn-log-copy">复制日志</button>
-                    <button type="button" class="btn-ghost btn-log-tool" id="btn-log-clear">清空日志</button>
+                    <button type="button" class="btn-ghost btn-log-tool" id="btn-log-copy">${escapeHtml(t('flash.btnCopyLog'))}</button>
+                    <button type="button" class="btn-ghost btn-log-tool" id="btn-log-clear">${escapeHtml(t('flash.btnClearLog'))}</button>
                 </div>
             </div>
             <div class="log-area" id="flash-log"></div>
@@ -91,13 +110,13 @@ function bindLogToolbar() {
             const text = logLines.map((line) => `[${line.time}] ${line.message}`).join('\n');
             try {
                 await copyTextToClipboard(text);
-                copyBtn.textContent = '已复制';
+                copyBtn.textContent = t('common.copied');
                 setTimeout(() => {
                     const btn = document.getElementById('btn-log-copy');
-                    if (btn) btn.textContent = '复制日志';
+                    if (btn) btn.textContent = t('flash.btnCopyLog');
                 }, 1500);
             } catch (err) {
-                await showMessage('复制失败', err && err.message ? err.message : String(err));
+                await showMessage(t('common.copyFailed'), err && err.message ? err.message : String(err));
             }
         });
     }
@@ -117,7 +136,7 @@ function renderLog() {
     const copyBtn = document.getElementById('btn-log-copy');
     const clearBtn = document.getElementById('btn-log-clear');
 
-    if (countEl) countEl.textContent = `${logLines.length} 条`;
+    if (countEl) countEl.textContent = t('flash.logCount', { count: logLines.length });
     if (copyBtn) copyBtn.disabled = logLines.length === 0;
     if (clearBtn) clearBtn.disabled = logLines.length === 0;
 
@@ -141,22 +160,24 @@ function onProgress(event) {
     const pctStr = pct.toFixed(1);
     const where = typeof event.address === 'number' ? ` @0x${event.address.toString(16)}` : '';
 
-    // 更新进度条与状态（每个块实时更新）
     const progressBar = document.getElementById('flash-progress');
     if (progressBar) progressBar.style.width = `${pctStr}%`;
 
     const statusEl = document.getElementById('flash-status');
     if (statusEl) {
-        statusEl.textContent = `状态: ${event.phase} ${done}/${total} (${pctStr}%)`;
+        statusEl.textContent = t('flash.statusPhase', {
+            phase: event.phase,
+            done,
+            total,
+            percent: pctStr,
+        });
     }
 
-    // 阶段切换时重置里程碑，让每个阶段都从 0% 重新计数
     if (event.phase !== lastPhase) {
         lastPhase = event.phase;
         lastMilestone = -1;
     }
 
-    // 每 5% 记一条日志（兼顾详细与可读性）
     const milestone = Math.floor(pct / 5);
     if (milestone > lastMilestone) {
         lastMilestone = milestone;
@@ -168,15 +189,18 @@ function onProgress(event) {
 // 连接 / 一键重连 / 断开
 //--------------------------------------------------------------------+
 async function probePairedUsbDevice() {
+    if (typeof navigator === 'undefined' || !navigator.usb || typeof navigator.usb.getDevices !== 'function') {
+        hasPairedUsbDevice = false;
+        return false;
+    }
+
     let found = false;
     try {
-        if (navigator.usb && typeof navigator.usb.getDevices === 'function') {
-            const devices = await navigator.usb.getDevices();
-            found = devices.some(
-                (d) => WCH_ISP_VENDOR_IDS.includes(d.vendorId) && d.productId === WCH_ISP_PRODUCT_ID
-            );
-        }
-    } catch (e) {
+        const devices = await navigator.usb.getDevices();
+        found = devices.some(
+            (d) => WCH_ISP_VENDOR_IDS.includes(d.vendorId) && d.productId === WCH_ISP_PRODUCT_ID
+        );
+    } catch {
         found = false;
     }
 
@@ -192,10 +216,9 @@ async function handleConnect() {
     const btn = document.getElementById('flash-btn-connect');
     const reconnectBtn = document.getElementById('flash-btn-reconnect');
     try {
-        if (btn) { btn.disabled = true; btn.textContent = '连接中...'; }
+        if (btn) { btn.disabled = true; btn.textContent = t('flash.btnConnecting'); }
         if (reconnectBtn) reconnectBtn.disabled = true;
 
-        // 统一使用 WebUSB 连接，不再询问连接方式
         const { WchIspFlasher } = await import('../flasher.js');
         const { WebUsbTransport } = await import('../webusb.js');
 
@@ -211,7 +234,6 @@ async function handleConnect() {
         currentFlashTab = 'online';
     } catch (err) {
         if (err && err.name === 'NotFoundError') {
-            // 用户取消选择设备
             return;
         }
         if (flasher) {
@@ -220,7 +242,7 @@ async function handleConnect() {
         flasher = null;
         connected = false;
         chipInfo = null;
-        await showMessage('连接失败', err && err.message ? err.message : String(err));
+        await showMessage(t('flash.connectFailed'), err && err.message ? err.message : String(err));
     } finally {
         rerenderIfActive();
     }
@@ -230,7 +252,7 @@ async function handleReconnect() {
     const reconnectBtn = document.getElementById('flash-btn-reconnect');
     const connectBtn = document.getElementById('flash-btn-connect');
     try {
-        if (reconnectBtn) { reconnectBtn.disabled = true; reconnectBtn.textContent = '重连中...'; }
+        if (reconnectBtn) { reconnectBtn.disabled = true; reconnectBtn.textContent = t('flash.btnReconnecting'); }
         if (connectBtn) connectBtn.disabled = true;
 
         const { WchIspFlasher } = await import('../flasher.js');
@@ -238,7 +260,7 @@ async function handleReconnect() {
 
         const transports = await WebUsbTransport.openPaired();
         if (!transports.length) {
-            throw new Error('未检测到已授权的 WCH ISP 设备，请确认设备已插入或点击「连接」重新选择');
+            throw new Error(t('flash.noPairedUsb'));
         }
 
         const [transport, ...extras] = transports;
@@ -261,7 +283,7 @@ async function handleReconnect() {
         flasher = null;
         connected = false;
         chipInfo = null;
-        await showMessage('一键重连失败', err && err.message ? err.message : String(err));
+        await showMessage(t('flash.reconnectFailed'), err && err.message ? err.message : String(err));
         await probePairedUsbDevice();
     } finally {
         rerenderIfActive();
@@ -269,7 +291,7 @@ async function handleReconnect() {
 }
 
 //--------------------------------------------------------------------+
-// 全局操作互斥锁（防止并发 WebUSB 传输冲突）
+// 全局操作互斥锁（防止并发 WebUSB 传输冲突 + 忙碌态切语保护）
 //--------------------------------------------------------------------+
 const BUSY_CONTROL_IDS = [
     'btn-flash',
@@ -288,6 +310,11 @@ function syncBusyControls() {
         const el = document.getElementById(id);
         if (el) el.disabled = isBusy;
     }
+    const langBtn = document.getElementById('lang-switch-btn');
+    if (langBtn) {
+        langBtn.disabled = isBusy;
+        langBtn.setAttribute('title', isBusy ? t('lang.busyLockedTitle') : t('lang.toggleTitle'));
+    }
 }
 
 function setBusy(busy) {
@@ -300,8 +327,8 @@ async function handleDisconnect() {
     connected = false;
     if (flasher) {
         try { await flasher.close(); } catch (e) {}
+        flasher = null;
     }
-    flasher = null;
     chipInfo = null;
     rerenderIfActive();
 }
@@ -317,20 +344,23 @@ function isAllowedFirmwareFile(file) {
 
 function validateFirmwareImage(image) {
     if (!image || !image.data || image.data.length === 0) {
-        return { ok: false, reason: '固件镜像为空（0 字节），已拦截写入/校验操作。' };
+        return { ok: false, reason: t('flash.emptyImageReason') };
     }
     const baseAddress = image.baseAddress || 0;
     if (baseAddress !== 0) {
         return {
             ok: false,
-            reason: `固件基地址为 0x${baseAddress.toString(16)}，仅支持从地址 0x0 开始的固件，已拦截写入/校验操作。`,
+            reason: t('flash.baseAddressReason', { baseAddress: baseAddress.toString(16) }),
         };
     }
     const flashSize = chipInfo?.chip?.flashSize || 0;
     if (flashSize > 0 && image.data.length > flashSize) {
         return {
             ok: false,
-            reason: `固件镜像体积（${formatBytes(image.data.length)}）超出芯片 Flash 容量（${formatBytes(flashSize)}），已拦截写入/校验操作。`,
+            reason: t('flash.sizeExceedReason', {
+                imageSize: formatBytes(image.data.length),
+                flashSize: formatBytes(flashSize),
+            }),
         };
     }
     return { ok: true, reason: '' };
@@ -348,7 +378,7 @@ async function selectLocalFile(file) {
         selectedLocalFile = null;
         selectedLocalMeta = {
             image: null,
-            error: `不支持的文件格式（${file.name}），请选择 .bin / .hex / .elf 固件文件`,
+            error: t('flash.invalidExt', { name: file.name }),
         };
         renderLocalFileCard();
         return;
@@ -361,7 +391,7 @@ async function selectLocalFile(file) {
     } catch (err) {
         selectedLocalMeta = {
             image: null,
-            error: `固件解析失败：${err && err.message ? err.message : String(err)}`,
+            error: t('flash.parseFailed', { message: err && err.message ? err.message : String(err) }),
         };
     }
     renderLocalFileCard();
@@ -373,7 +403,7 @@ async function selectLocalFile(file) {
 async function handleFlash() {
     if (isBusy) return;
     if (!connected || !flasher) {
-        await showMessage('提示', '请先连接设备');
+        await showMessage(t('flash.promptTitle'), t('flash.connectFirst'));
         return;
     }
 
@@ -383,19 +413,19 @@ async function handleFlash() {
     }
 
     if (!selectedLocalFile) {
-        await showMessage('提示', '请先选择或拖入固件文件');
+        await showMessage(t('flash.promptTitle'), t('flash.selectFileFirst'));
         return;
     }
 
     if (selectedLocalMeta?.error || !selectedLocalMeta?.image) {
-        await showMessage('固件无法烧录', selectedLocalMeta?.error || '固件尚未解析完成，请重新选择文件');
+        await showMessage(t('flash.cannotFlashTitle'), selectedLocalMeta?.error || t('flash.firmwareNotParsed'));
         return;
     }
 
     const check = validateFirmwareImage(selectedLocalMeta.image);
     if (!check.ok) {
-        appendLog(`烧录拦截: ${check.reason}`, true);
-        await showMessage('固件体积/地址拦截', check.reason);
+        appendLog(t('flash.logFlashBlocked', { reason: check.reason }), true);
+        await showMessage(t('flash.interceptTitle'), check.reason);
         return;
     }
 
@@ -407,142 +437,137 @@ async function handleFlash() {
     let finishedOk = false;
     setBusy(true);
     try {
-        if (flashBtn) flashBtn.textContent = '烧录中...';
-        if (statusEl) statusEl.textContent = '状态: 烧录中';
+        if (flashBtn) flashBtn.textContent = t('flash.btnFlashing');
+        if (statusEl) statusEl.textContent = t('flash.statusFlashing');
 
         lastPhase = '';
         lastMilestone = -1;
         await flasher.flash(selectedLocalMeta.image, options);
 
-        if (statusEl) statusEl.textContent = '状态: 烧录完成';
-        appendLog('烧录完成');
-        await showMessage('烧录完成', '固件烧录成功，设备已重置。');
+        if (statusEl) statusEl.textContent = t('flash.statusFlashDone');
+        appendLog(t('flash.logFlashDone'));
+        await showMessage(t('flash.flashSuccessTitle'), t('flash.flashLocalSuccessMsg'));
         finishedOk = true;
     } catch (err) {
-        if (statusEl) statusEl.textContent = '状态: 烧录失败';
-        appendLog(`烧录失败: ${err.message}`, true);
-        await showMessage('烧录失败', err.message || String(err));
+        if (statusEl) statusEl.textContent = t('flash.statusFlashFailed');
+        appendLog(t('flash.logFlashFailed', { message: err.message }), true);
+        await showMessage(t('flash.flashFailedTitle'), err.message || String(err));
     } finally {
         setBusy(false);
-        if (flashBtn) flashBtn.textContent = '烧录';
+        if (flashBtn) flashBtn.textContent = t('flash.btnFlash');
     }
 
-    // 烧录完成后断开连接
     if (finishedOk) {
         await handleDisconnect();
     }
 }
 
 //--------------------------------------------------------------------+
-// 独立固件校验（不擦除、不改写、不重启、不断开连接）
+// 仅校验（独立只读校验入口，不擦除、不写入、不重置）
 //--------------------------------------------------------------------+
 async function handleVerify() {
     if (isBusy) return;
     if (!connected || !flasher) {
-        await showMessage('提示', '请先连接设备');
-        return;
-    }
-
-    if (currentFlashTab === 'online') {
-        await handleOnlineVerify();
-        return;
-    }
-
-    if (!selectedLocalFile) {
-        await showMessage('提示', '请先选择或拖入固件文件');
-        return;
-    }
-
-    if (selectedLocalMeta?.error || !selectedLocalMeta?.image) {
-        await showMessage('固件无法校验', selectedLocalMeta?.error || '固件尚未解析完成，请重新选择文件');
-        return;
-    }
-
-    const check = validateFirmwareImage(selectedLocalMeta.image);
-    if (!check.ok) {
-        appendLog(`校验拦截: ${check.reason}`, true);
-        await showMessage('固件体积/地址拦截', check.reason);
+        await showMessage(t('flash.promptTitle'), t('flash.connectFirst'));
         return;
     }
 
     const verifyBtn = document.getElementById('btn-verify');
     const statusEl = document.getElementById('flash-status');
 
-    setBusy(true);
-    try {
-        if (verifyBtn) verifyBtn.textContent = '校验中...';
-        if (statusEl) statusEl.textContent = '状态: 校验中';
+    if (currentFlashTab === 'local') {
+        if (!selectedLocalFile) {
+            await showMessage(t('flash.promptTitle'), t('flash.selectFileFirst'));
+            return;
+        }
+        if (selectedLocalMeta?.error || !selectedLocalMeta?.image) {
+            await showMessage(t('flash.cannotVerifyTitle'), selectedLocalMeta?.error || t('flash.firmwareNotParsed'));
+            return;
+        }
 
-        lastPhase = '';
-        lastMilestone = -1;
-        await flasher.verifyFirmware(selectedLocalMeta.image);
+        const check = validateFirmwareImage(selectedLocalMeta.image);
+        if (!check.ok) {
+            appendLog(t('flash.logVerifyBlocked', { reason: check.reason }), true);
+            await showMessage(t('flash.interceptTitle'), check.reason);
+            return;
+        }
 
-        if (statusEl) statusEl.textContent = '状态: 校验一致';
-        appendLog('固件校验一致');
-        await showMessage('固件校验一致', '芯片内固件与所选本地镜像完全一致。');
-    } catch (err) {
-        if (statusEl) statusEl.textContent = '状态: 校验失败';
-        appendLog(`校验失败: ${err.message || err}`, true);
-        await showMessage('固件校验失败', err && err.message ? err.message : String(err));
-    } finally {
-        setBusy(false);
-        if (verifyBtn) verifyBtn.textContent = '仅校验';
+        setBusy(true);
+        try {
+            if (verifyBtn) verifyBtn.textContent = t('flash.btnVerifying');
+            if (statusEl) statusEl.textContent = t('flash.statusVerifying');
+
+            lastPhase = '';
+            lastMilestone = -1;
+            await flasher.verifyFirmware(selectedLocalMeta.image);
+
+            if (statusEl) statusEl.textContent = t('flash.statusVerifyMatch');
+            appendLog(t('flash.logVerifyMatch'));
+            await showMessage(t('flash.verifyMatchTitle'), t('flash.verifyLocalMatchMsg'));
+        } catch (err) {
+            if (statusEl) statusEl.textContent = t('flash.statusVerifyFailed');
+            appendLog(t('flash.logVerifyFailed', { message: err.message || err }), true);
+            await showMessage(t('flash.verifyFailedTitle'), err && err.message ? err.message : String(err));
+        } finally {
+            setBusy(false);
+            if (verifyBtn) verifyBtn.textContent = t('flash.btnVerify');
+        }
+        return;
     }
-}
-
-async function handleOnlineVerify() {
-    const statusEl = document.getElementById('flash-status');
-    const verifyBtn = document.getElementById('btn-verify');
 
     if (!firmwareCache || !firmwareCache.length) {
-        await showMessage('提示', '暂无可用固件，请稍后点「刷新固件」重试');
+        await showMessage(t('flash.promptTitle'), t('flash.noFirmwareAvailable'));
         return;
     }
 
     if (!selectedFirmwareFile) {
-        await showMessage('提示', '请先选择一个固件版本');
+        await showMessage(t('flash.promptTitle'), t('flash.selectVersionFirst'));
         return;
     }
     const fw = firmwareCache.find((f) => f.fileName === selectedFirmwareFile);
     if (!fw) {
-        await showMessage('提示', '版本信息已失效，请点「刷新固件」重试');
+        await showMessage(t('flash.promptTitle'), t('flash.versionExpired'));
         return;
     }
 
     setBusy(true);
     try {
-        if (verifyBtn) verifyBtn.textContent = '校验中...';
-        if (statusEl) statusEl.textContent = `状态: 读取 ${fw.tag} 固件`;
+        if (verifyBtn) verifyBtn.textContent = t('flash.btnVerifying');
+        if (statusEl) statusEl.textContent = t('flash.statusReadingFw', { tag: fw.tag });
 
         const bytes = await downloadFirmware(fw);
-        appendLog(`固件就绪: ${fw.fileName}（${formatBytes(bytes.length)}）`);
+        appendLog(t('flash.logFwReady', { fileName: fw.fileName, size: formatBytes(bytes.length) }));
 
         const image = parseFirmware(bytes, fw.fileName);
-        appendLog(`解析格式: ${image.format}，基地址 0x${(image.baseAddress || 0).toString(16)}，镜像体积 ${formatBytes(image.data.length)}`);
+        appendLog(t('flash.logImageParsed', {
+            format: image.format,
+            baseAddress: (image.baseAddress || 0).toString(16),
+            size: formatBytes(image.data.length),
+        }));
 
         const check = validateFirmwareImage(image);
         if (!check.ok) {
-            appendLog(`校验拦截: ${check.reason}`, true);
-            if (statusEl) statusEl.textContent = '状态: 固件校验拦截';
-            await showMessage('固件体积/地址拦截', check.reason);
+            appendLog(t('flash.logVerifyBlocked', { reason: check.reason }), true);
+            if (statusEl) statusEl.textContent = t('flash.statusVerifyBlocked');
+            await showMessage(t('flash.interceptTitle'), check.reason);
             return;
         }
 
-        if (statusEl) statusEl.textContent = '状态: 校验中';
+        if (statusEl) statusEl.textContent = t('flash.statusVerifying');
         lastPhase = '';
         lastMilestone = -1;
         await flasher.verifyFirmware(image);
 
-        if (statusEl) statusEl.textContent = '状态: 校验一致';
-        appendLog(`固件校验一致: ${fw.tag}`);
-        await showMessage('固件校验一致', `芯片内固件与在线版本 ${fw.tag} 完全一致。`);
+        if (statusEl) statusEl.textContent = t('flash.statusVerifyMatch');
+        appendLog(t('flash.logVerifyMatchOnline', { tag: fw.tag }));
+        await showMessage(t('flash.verifyMatchTitle'), t('flash.verifyOnlineMatchMsg', { tag: fw.tag }));
     } catch (err) {
-        if (statusEl) statusEl.textContent = '状态: 校验失败';
-        appendLog(`校验失败: ${err.message || err}`, true);
-        await showMessage('固件校验失败', err && err.message ? err.message : String(err));
+        if (statusEl) statusEl.textContent = t('flash.statusVerifyFailed');
+        appendLog(t('flash.logVerifyFailed', { message: err.message || err }), true);
+        await showMessage(t('flash.verifyFailedTitle'), err && err.message ? err.message : String(err));
     } finally {
         setBusy(false);
-        if (verifyBtn) verifyBtn.textContent = '仅校验';
+        if (verifyBtn) verifyBtn.textContent = t('flash.btnVerify');
     }
 }
 
@@ -552,6 +577,34 @@ function getOptionChecked(id, fallback) {
     return el.checked;
 }
 
+function buildFlashOptionsHtml() {
+    return `
+        <div class="flash-options">
+            <label class="flash-option"><input type="checkbox" id="opt-erase"${flashOptionsState.erase ? ' checked' : ''}><span>${escapeHtml(t('flash.optErase'))}</span></label>
+            <label class="flash-option"><input type="checkbox" id="opt-verify"${flashOptionsState.verify ? ' checked' : ''}><span>${escapeHtml(t('flash.optVerify'))}</span></label>
+            <label class="flash-option"><input type="checkbox" id="opt-reset"${flashOptionsState.reset ? ' checked' : ''}><span>${escapeHtml(t('flash.optReset'))}</span></label>
+            <label class="flash-option"><input type="checkbox" id="opt-unprotect"${flashOptionsState.unprotect ? ' checked' : ''}><span>${escapeHtml(t('flash.optUnprotect'))}</span></label>
+        </div>
+    `;
+}
+
+function bindFlashOptions() {
+    const map = [
+        ['opt-erase', 'erase'],
+        ['opt-verify', 'verify'],
+        ['opt-reset', 'reset'],
+        ['opt-unprotect', 'unprotect'],
+    ];
+    for (const [id, key] of map) {
+        const el = document.getElementById(id);
+        if (el) {
+            el.addEventListener('change', () => {
+                flashOptionsState[key] = el.checked;
+            });
+        }
+    }
+}
+
 //--------------------------------------------------------------------+
 // 设备维护操作（全片擦除等，本地/在线页签均可访问）
 //--------------------------------------------------------------------+
@@ -559,14 +612,14 @@ function buildDeviceOpsHtml() {
     return `
         <div class="device-ops-card">
             <div class="device-ops-head">
-                <span class="device-ops-title">设备维护操作</span>
-                <span class="device-ops-hint">直接作用于当前已连接芯片</span>
+                <span class="device-ops-title">${escapeHtml(t('flash.opsTitle'))}</span>
+                <span class="device-ops-hint">${escapeHtml(t('flash.opsHint'))}</span>
             </div>
             <div class="device-ops-actions">
-                <button type="button" class="btn btn-danger-outline" id="btn-erase-all">全片擦除</button>
-                <button type="button" class="btn btn-warning-outline" id="btn-unprotect">解除保护</button>
-                <button type="button" class="btn" id="btn-reset-config">重置配置</button>
-                <button type="button" class="btn" id="btn-reset-chip">重启设备</button>
+                <button type="button" class="btn btn-danger-outline" id="btn-erase-all">${escapeHtml(t('flash.btnEraseAll'))}</button>
+                <button type="button" class="btn btn-warning-outline" id="btn-unprotect">${escapeHtml(t('flash.btnUnprotect'))}</button>
+                <button type="button" class="btn" id="btn-reset-config">${escapeHtml(t('flash.btnResetConfig'))}</button>
+                <button type="button" class="btn" id="btn-reset-chip">${escapeHtml(t('flash.btnResetChip'))}</button>
             </div>
         </div>
     `;
@@ -591,19 +644,19 @@ function bindDeviceOps() {
 async function handleEraseAll() {
     if (isBusy) return;
     if (!connected || !flasher) {
-        await showMessage('提示', '请先连接设备');
+        await showMessage(t('flash.promptTitle'), t('flash.connectFirst'));
         return;
     }
 
     const flashSize = chipInfo?.chip?.flashSize || 0;
     if (flashSize <= 0) {
-        await showMessage('无法执行全片擦除', '当前芯片未提供有效的 Flash 容量信息，无法执行全片擦除。');
+        await showMessage(t('flash.eraseUnavailableTitle'), t('flash.eraseUnavailableMsg'));
         return;
     }
 
     const confirmed = await showConfirm(
-        '确认全片擦除',
-        `将擦除整片 Code Flash（${formatBytes(flashSize)}）。\n\n警告：原有固件及保存的手柄配置、摇杆校准数据将被彻底清空且无法恢复，确认继续吗？`
+        t('flash.eraseConfirmTitle'),
+        t('flash.eraseConfirmMsg', { size: formatBytes(flashSize) })
     );
     if (!confirmed) return;
 
@@ -612,36 +665,36 @@ async function handleEraseAll() {
 
     setBusy(true);
     try {
-        if (eraseBtn) eraseBtn.textContent = '擦除中...';
-        if (statusEl) statusEl.textContent = '状态: 全片擦除中';
+        if (eraseBtn) eraseBtn.textContent = t('flash.btnErasingAll');
+        if (statusEl) statusEl.textContent = t('flash.statusErasingAll');
 
         lastPhase = '';
         lastMilestone = -1;
         const sectors = await flasher.eraseCode(flashSize, 'bytes');
 
-        if (statusEl) statusEl.textContent = '状态: 全片擦除完成';
-        appendLog(`全片擦除完成（${sectors} 个扇区，${formatBytes(flashSize)}）`);
-        await showMessage('全片擦除完成', `已擦除整片 Code Flash（${sectors} 个扇区，${formatBytes(flashSize)}），设备仍保持连接，可直接烧录新固件。`);
+        if (statusEl) statusEl.textContent = t('flash.statusEraseDone');
+        appendLog(t('flash.logEraseDone', { sectors, size: formatBytes(flashSize) }));
+        await showMessage(t('flash.eraseDoneTitle'), t('flash.eraseDoneMsg', { sectors, size: formatBytes(flashSize) }));
     } catch (err) {
-        if (statusEl) statusEl.textContent = '状态: 擦除失败';
-        appendLog(`全片擦除失败: ${err.message || err}`, true);
-        await showMessage('全片擦除失败', err && err.message ? err.message : String(err));
+        if (statusEl) statusEl.textContent = t('flash.statusEraseFailed');
+        appendLog(t('flash.logEraseFailed', { message: err.message || err }), true);
+        await showMessage(t('flash.eraseFailedTitle'), err && err.message ? err.message : String(err));
     } finally {
         setBusy(false);
-        if (eraseBtn) eraseBtn.textContent = '全片擦除';
+        if (eraseBtn) eraseBtn.textContent = t('flash.btnEraseAll');
     }
 }
 
 async function handleUnprotect() {
     if (isBusy) return;
     if (!connected || !flasher) {
-        await showMessage('提示', '请先连接设备');
+        await showMessage(t('flash.promptTitle'), t('flash.connectFirst'));
         return;
     }
 
     const confirmed = await showConfirm(
-        '确认解除代码读保护',
-        '将向芯片写入解除读保护（RDPR / WPR）选项字节。\n\n注意：解除保护后芯片将自动重启并断开当前连接，确认继续吗？'
+        t('flash.unprotectConfirmTitle'),
+        t('flash.unprotectConfirmMsg')
     );
     if (!confirmed) return;
 
@@ -651,41 +704,41 @@ async function handleUnprotect() {
 
     setBusy(true);
     try {
-        if (btn) btn.textContent = '解除中...';
-        if (statusEl) statusEl.textContent = '状态: 解除保护中';
+        if (btn) btn.textContent = t('flash.btnUnprotecting');
+        if (statusEl) statusEl.textContent = t('flash.statusUnprotecting');
 
         lastPhase = '';
         lastMilestone = -1;
         await flasher.unprotect(true);
 
-        if (statusEl) statusEl.textContent = '状态: 已解除保护';
-        appendLog('已解除代码读保护，设备正在重启');
+        if (statusEl) statusEl.textContent = t('flash.statusUnprotectDone');
+        appendLog(t('flash.logUnprotectDone'));
         ok = true;
     } catch (err) {
-        if (statusEl) statusEl.textContent = '状态: 解除保护失败';
-        appendLog(`解除保护失败: ${err.message || err}`, true);
-        await showMessage('解除保护失败', err && err.message ? err.message : String(err));
+        if (statusEl) statusEl.textContent = t('flash.statusUnprotectFailed');
+        appendLog(t('flash.logUnprotectFailed', { message: err.message || err }), true);
+        await showMessage(t('flash.unprotectFailedTitle'), err && err.message ? err.message : String(err));
     } finally {
         setBusy(false);
-        if (btn) btn.textContent = '解除保护';
+        if (btn) btn.textContent = t('flash.btnUnprotect');
     }
 
     if (ok) {
         await handleDisconnect();
-        await showMessage('解除保护完成', '芯片代码读保护已解除并自动重启，如需继续烧录请重新连接。');
+        await showMessage(t('flash.unprotectDoneTitle'), t('flash.unprotectDoneMsg'));
     }
 }
 
 async function handleResetConfig() {
     if (isBusy) return;
     if (!connected || !flasher) {
-        await showMessage('提示', '请先连接设备');
+        await showMessage(t('flash.promptTitle'), t('flash.connectFirst'));
         return;
     }
 
     const confirmed = await showConfirm(
-        '确认重置配置（选项字节）',
-        '将把芯片选项字节恢复为出厂默认值，并在完成后重新读取刷新芯片硬件状态，确认继续吗？'
+        t('flash.resetConfigConfirmTitle'),
+        t('flash.resetConfigConfirmMsg')
     );
     if (!confirmed) return;
 
@@ -694,33 +747,33 @@ async function handleResetConfig() {
 
     setBusy(true);
     try {
-        if (btn) btn.textContent = '重置中...';
-        if (statusEl) statusEl.textContent = '状态: 重置选项字节中';
+        if (btn) btn.textContent = t('flash.btnResettingConfig');
+        if (statusEl) statusEl.textContent = t('flash.statusResettingConfig');
 
         await flasher.resetConfig();
-        appendLog('选项字节已恢复出厂默认值，正在重新读取配置...');
+        appendLog(t('flash.logResetConfigReading'));
 
         chipInfo = await flasher.connect();
-        logChipDiagnostics(chipInfo, '重置配置后芯片诊断信息');
-        appendLog('芯片配置已刷新');
-        if (statusEl) statusEl.textContent = '状态: 配置已重置';
+        logChipDiagnostics(chipInfo, t('flash.diagAfterReset'));
+        appendLog(t('flash.logResetConfigRefreshed'));
+        if (statusEl) statusEl.textContent = t('flash.statusResetConfigDone');
         rerenderIfActive();
-        await showMessage('重置配置完成', '选项字节已恢复为芯片出厂默认值，硬件状态已同步刷新。');
+        await showMessage(t('flash.resetConfigDoneTitle'), t('flash.resetConfigDoneMsg'));
     } catch (err) {
-        if (statusEl) statusEl.textContent = '状态: 重置配置失败';
-        appendLog(`重置配置失败: ${err.message || err}`, true);
-        await showMessage('重置配置失败', err && err.message ? err.message : String(err));
+        if (statusEl) statusEl.textContent = t('flash.statusResetConfigFailed');
+        appendLog(t('flash.logResetConfigFailed', { message: err.message || err }), true);
+        await showMessage(t('flash.resetConfigFailedTitle'), err && err.message ? err.message : String(err));
     } finally {
         setBusy(false);
         const curBtn = document.getElementById('btn-reset-config');
-        if (curBtn) curBtn.textContent = '重置配置';
+        if (curBtn) curBtn.textContent = t('flash.btnResetConfig');
     }
 }
 
 async function handleResetChip() {
     if (isBusy) return;
     if (!connected || !flasher) {
-        await showMessage('提示', '请先连接设备');
+        await showMessage(t('flash.promptTitle'), t('flash.connectFirst'));
         return;
     }
 
@@ -730,22 +783,22 @@ async function handleResetChip() {
 
     setBusy(true);
     try {
-        if (btn) btn.textContent = '重启中...';
-        if (statusEl) statusEl.textContent = '状态: 正在重启设备';
+        if (btn) btn.textContent = t('flash.btnResettingChip');
+        if (statusEl) statusEl.textContent = t('flash.statusResettingChip');
 
         lastPhase = '';
         lastMilestone = -1;
         await flasher.reset(1);
 
-        appendLog('已发送重启指令，设备正在退出 Bootloader');
+        appendLog(t('flash.logResetChipSent'));
         ok = true;
     } catch (err) {
-        if (statusEl) statusEl.textContent = '状态: 重启失败';
-        appendLog(`重启设备失败: ${err.message || err}`, true);
-        await showMessage('重启设备失败', err && err.message ? err.message : String(err));
+        if (statusEl) statusEl.textContent = t('flash.statusResetChipFailed');
+        appendLog(t('flash.logResetChipFailed', { message: err.message || err }), true);
+        await showMessage(t('flash.resetChipFailedTitle'), err && err.message ? err.message : String(err));
     } finally {
         setBusy(false);
-        if (btn) btn.textContent = '重启设备';
+        if (btn) btn.textContent = t('flash.btnResetChip');
     }
 
     if (ok) {
@@ -758,11 +811,11 @@ async function handleResetChip() {
 //--------------------------------------------------------------------+
 function rerenderIfActive() {
     if (containerRef && containerRef.isConnected) {
-        renderFlashPage(containerRef);
+        renderFlashPage(containerRef, { preserveState: true });
     }
 }
 
-export function renderFlashPage(container) {
+export function renderFlashPage(container, { preserveState = false } = {}) {
     containerRef = container;
     container.innerHTML = '';
 
@@ -770,24 +823,23 @@ export function renderFlashPage(container) {
     page.className = 'content-area flash-page';
     container.appendChild(page);
 
-    // Tab 栏
     const tabs = connected
         ? [
-            { key: 'online', label: '在线烧录' },
-            { key: 'local', label: '本地烧录' },
+            { key: 'online', label: t('flash.tabOnline') },
+            { key: 'local', label: t('flash.tabLocal') },
         ]
         : [];
 
     const busyAttr = isBusy ? ' disabled' : '';
     const rightHtml = connected
         ? `<div class="connect-actions">
-            <button type="button" class="btn" id="btn-verify"${busyAttr}>仅校验</button>
-            <button type="button" class="btn-primary" id="btn-flash"${busyAttr}>烧录</button>
-            <button type="button" class="btn-disconnect" id="flash-btn-disconnect"${busyAttr}>断开连接</button>
+            <button type="button" class="btn" id="btn-verify"${busyAttr}>${escapeHtml(t('flash.btnVerify'))}</button>
+            <button type="button" class="btn-primary" id="btn-flash"${busyAttr}>${escapeHtml(t('flash.btnFlash'))}</button>
+            <button type="button" class="btn-disconnect" id="flash-btn-disconnect"${busyAttr}>${escapeHtml(t('flash.btnDisconnect'))}</button>
         </div>`
         : `<div class="connect-actions">
-            <button class="btn-connect-secondary" id="flash-btn-reconnect"${hasPairedUsbDevice ? '' : ' hidden'}>一键重连</button>
-            <button class="btn-connect" id="flash-btn-connect">连接</button>
+            <button class="btn-connect-secondary" id="flash-btn-reconnect"${hasPairedUsbDevice ? '' : ' hidden'}>${escapeHtml(t('flash.btnReconnect'))}</button>
+            <button class="btn-connect" id="flash-btn-connect">${escapeHtml(t('flash.btnConnect'))}</button>
         </div>`;
 
     const bar = renderTabBar(tabs, currentFlashTab, (key) => {
@@ -797,16 +849,13 @@ export function renderFlashPage(container) {
     }, rightHtml);
     page.appendChild(bar);
 
-    // 内容区
     const contentEl = document.createElement('div');
     contentEl.className = 'flash-content';
     page.appendChild(contentEl);
 
-    // 底边栏（未连接为单行状态，已连接时合并芯片详情与选项字节）
     const statusBar = buildStatusBar();
     page.appendChild(statusBar);
 
-    // 事件绑定
     const connectBtn = document.getElementById('flash-btn-connect');
     if (connectBtn) connectBtn.addEventListener('click', handleConnect);
 
@@ -824,7 +873,7 @@ export function renderFlashPage(container) {
 
     syncBusyControls();
 
-    if (!connected) {
+    if (!connected && !preserveState) {
         probePairedUsbDevice();
     }
 
@@ -850,54 +899,54 @@ function renderContent(contentEl) {
 function renderFlashGuide(contentEl) {
     contentEl.innerHTML = `
         <div class="guide-card">
-            <h3>固件烧录指南</h3>
-            <p class="guide-intro">固件烧录前需要为芯片更改驱动以连接浏览器。</p>
+            <h3>${escapeHtml(t('flash.guideTitle'))}</h3>
+            <p class="guide-intro">${escapeHtml(t('flash.guideIntro'))}</p>
             <ol class="guide-steps">
                 <li>
-                    <div class="step-title">将主板底下的 <b>BOOT1</b> 开关拨到 <b>1</b></div>
+                    <div class="step-title">${t('flash.guideStep1')}</div>
                 </li>
                 <li>
-                    <div class="step-title">用 USB 线连接到电脑</div>
+                    <div class="step-title">${t('flash.guideStep2')}</div>
                 </li>
                 <li>
-                    <div class="step-title">下载并安装 <a href="https://zadig.akeo.ie/" target="_blank" rel="noopener noreferrer">Zadig</a></div>
+                    <div class="step-title">${t('flash.guideStep3')}</div>
                 </li>
                 <li>
-                    <div class="step-title">双击打开 Zadig</div>
+                    <div class="step-title">${t('flash.guideStep4')}</div>
                     <figure class="guide-figure">
-                        <img src="images/guide/zadig-1-open.png" alt="Zadig 主界面" loading="lazy">
+                        <img src="images/guide/zadig-1-open.png" alt="${escapeHtml(t('flash.guideAlt1'))}" loading="lazy">
                     </figure>
                 </li>
                 <li>
-                    <div class="step-title">点击 <b>Options</b>，再点击 <b>List All Devices</b></div>
+                    <div class="step-title">${t('flash.guideStep5')}</div>
                     <figure class="guide-figure">
-                        <img src="images/guide/zadig-2-list-all-devices.png" alt="Options 菜单中点击 List All Devices" loading="lazy">
+                        <img src="images/guide/zadig-2-list-all-devices.png" alt="${escapeHtml(t('flash.guideAlt2'))}" loading="lazy">
                     </figure>
                 </li>
                 <li>
-                    <div class="step-title">在设备选择框里面找到一个 USB ID 为 <b>4348 55E0</b> 的一个设备，为其安装 <b>WinUSB</b> 驱动</div>
+                    <div class="step-title">${t('flash.guideStep6')}</div>
                     <figure class="guide-figure">
-                        <img src="images/guide/zadig-3-install-driver.png" alt="选中 USB ID 4348 55E0 的设备并安装 WinUSB 驱动" loading="lazy">
+                        <img src="images/guide/zadig-3-install-driver.png" alt="${escapeHtml(t('flash.guideAlt3'))}" loading="lazy">
                     </figure>
                 </li>
                 <li>
-                    <div class="step-title">等待其安装完成</div>
+                    <div class="step-title">${t('flash.guideStep7')}</div>
                     <figure class="guide-figure">
-                        <img src="images/guide/zadig-4-installed.png" alt="驱动安装完成提示" loading="lazy">
+                        <img src="images/guide/zadig-4-installed.png" alt="${escapeHtml(t('flash.guideAlt4'))}" loading="lazy">
                     </figure>
                 </li>
                 <li>
-                    <div class="step-title">回到网页，点击右上角的连接按钮，在右上角的框框里面选择“来自 WinChipHead 的未知设备”，然后点击连接</div>
+                    <div class="step-title">${t('flash.guideStep8')}</div>
                     <figure class="guide-figure">
-                        <img src="images/guide/zadig-5-webusb-connect.png" alt="浏览器设备选择框中选择 WinChipHead 设备" loading="lazy">
+                        <img src="images/guide/zadig-5-webusb-connect.png" alt="${escapeHtml(t('flash.guideAlt5'))}" loading="lazy">
                     </figure>
                 </li>
                 <li>
-                    <div class="step-title">即可连接上设备进行烧录</div>
+                    <div class="step-title">${t('flash.guideStep9')}</div>
                 </li>
             </ol>
             <div class="guide-note">
-                <b>烧录完成后，请把 BOOT1 拨回 0 再重新上电，设备才会以新固件正常启动。</b>
+                ${t('flash.guideNote')}
             </div>
         </div>
     `;
@@ -909,21 +958,16 @@ function renderFlashGuide(contentEl) {
 function renderLocalTab(contentEl) {
     contentEl.innerHTML = `
         <div class="section-card">
-            <h3>本地烧录</h3>
+            <h3>${escapeHtml(t('flash.localTitle'))}</h3>
             <div class="file-input-wrapper">
                 <input type="file" id="firmware-file" accept=".bin,.hex,.elf">
-                <label for="firmware-file" class="file-input-label">选择文件</label>
+                <label for="firmware-file" class="file-input-label">${escapeHtml(t('flash.btnSelectFile'))}</label>
             </div>
             <div class="local-file-card" id="local-file-card">
-                <div class="release-hint">未选择文件（将 .bin / .hex / .elf 固件拖到此处，或点击上方「选择文件」）</div>
+                <div class="release-hint">${escapeHtml(t('flash.noFileSelected'))}</div>
             </div>
-            <div class="flash-options">
-                <label class="flash-option"><input type="checkbox" id="opt-erase" checked><span>擦除</span></label>
-                <label class="flash-option"><input type="checkbox" id="opt-verify" checked><span>校验</span></label>
-                <label class="flash-option"><input type="checkbox" id="opt-reset" checked><span>重置</span></label>
-                <label class="flash-option"><input type="checkbox" id="opt-unprotect"><span>解除保护</span></label>
-            </div>
-            <div class="status-line" id="flash-status">状态: 就绪</div>
+            ${buildFlashOptionsHtml()}
+            <div class="status-line" id="flash-status">${escapeHtml(t('flash.statusReady'))}</div>
             <div class="progress-track"><div class="progress-bar" id="flash-progress"></div></div>
         </div>
         ${buildDeviceOpsHtml()}
@@ -965,6 +1009,7 @@ function renderLocalTab(contentEl) {
         });
     }
 
+    bindFlashOptions();
     renderLocalFileCard();
     bindDeviceOps();
     bindLogToolbar();
@@ -984,7 +1029,7 @@ function renderLocalFileCard() {
     }
 
     if (!selectedLocalFile) {
-        box.innerHTML = '<div class="release-hint">未选择文件（将 .bin / .hex / .elf 固件拖到此处，或点击上方「选择文件」）</div>';
+        box.innerHTML = `<div class="release-hint">${escapeHtml(t('flash.noFileSelected'))}</div>`;
         return;
     }
 
@@ -1014,7 +1059,11 @@ function renderLocalFileCard() {
         const capText = flashSize > 0
             ? `${formatBytes(imgLen)} / ${formatBytes(flashSize)} (${((imgLen / flashSize) * 100).toFixed(1)}%)`
             : `${formatBytes(imgLen)}`;
-        usageEl.textContent = `镜像体积: ${capText} · 格式: ${(image.format || 'bin').toUpperCase()} · 基地址: 0x${(image.baseAddress || 0).toString(16)}`;
+        usageEl.textContent = t('flash.imageUsage', {
+            cap: capText,
+            format: (image.format || 'bin').toUpperCase(),
+            baseAddress: (image.baseAddress || 0).toString(16),
+        });
         infoEl.appendChild(usageEl);
 
         const check = validateFirmwareImage(image);
@@ -1043,30 +1092,21 @@ function renderLocalFileCard() {
 function renderOnlineTab(contentEl) {
     contentEl.innerHTML = `
         <div class="section-card">
-            <h3>在线烧录</h3>
+            <h3>${escapeHtml(t('flash.onlineTitle'))}</h3>
             <div class="online-repo">
-                <span>固件来源：<b>${FIRMWARE_DIR}/</b></span>
-                <button class="btn-ghost" id="btn-gh-refresh" title="重新读取固件列表">${REFRESH_SVG}<span>刷新固件</span></button>
+                <span>${escapeHtml(t('flash.sourcePrefix'))}<b>${FIRMWARE_DIR}/</b></span>
+                <button class="btn-ghost" id="btn-gh-refresh" title="${escapeHtml(t('flash.btnRefreshTitle'))}">${REFRESH_SVG}<span>${escapeHtml(t('flash.btnRefresh'))}</span></button>
             </div>
             <div class="release-list" id="gh-release-list">
-                <div class="release-hint">正在读取固件列表…</div>
+                <div class="release-hint">${escapeHtml(t('flash.loadingList'))}</div>
             </div>
-            <div class="flash-options">
-                <label class="flash-option"><input type="checkbox" id="opt-erase" checked><span>擦除</span></label>
-                <label class="flash-option"><input type="checkbox" id="opt-verify" checked><span>校验</span></label>
-                <label class="flash-option"><input type="checkbox" id="opt-reset" checked><span>重置</span></label>
-                <label class="flash-option"><input type="checkbox" id="opt-unprotect"><span>解除保护</span></label>
-            </div>
-            <div class="status-line" id="flash-status">状态: 就绪</div>
+            ${buildFlashOptionsHtml()}
+            <div class="status-line" id="flash-status">${escapeHtml(t('flash.statusReady'))}</div>
             <div class="progress-track"><div class="progress-bar" id="flash-progress"></div></div>
         </div>
         ${buildDeviceOpsHtml()}
         ${buildLogSectionHtml()}
     `;
-
-    bindDeviceOps();
-    bindLogToolbar();
-    renderLog();
 
     const refreshBtn = document.getElementById('btn-gh-refresh');
     if (refreshBtn) {
@@ -1082,7 +1122,11 @@ function renderOnlineTab(contentEl) {
         });
     }
 
+    bindFlashOptions();
     loadFirmwareList(false);
+    bindDeviceOps();
+    bindLogToolbar();
+    renderLog();
 }
 
 /**
@@ -1095,21 +1139,18 @@ async function loadFirmwareList(force) {
 
     if (force) {
         firmwareCache = null;
-        listEl.innerHTML = '<div class="release-hint">正在读取固件列表…</div>';
+        listEl.innerHTML = `<div class="release-hint">${escapeHtml(t('flash.loadingList'))}</div>`;
     }
 
     try {
         const list = await fetchFirmwares(force);
         renderFirmwareList(listEl, list);
     } catch (err) {
-        listEl.innerHTML = `<div class="release-hint release-hint-error">固件列表加载失败：${escapeHtml(err.message || String(err))}，可稍后点「刷新固件」重试。</div>`;
-        console.warn('[在线烧录] 读取固件列表出错', err);
+        listEl.innerHTML = `<div class="release-hint release-hint-error">${escapeHtml(t('flash.loadListFailed', { message: err.message || String(err) }))}</div>`;
+        console.warn('[online-flash] Failed to load firmware list:', err);
     }
 }
 
-/**
- * 从文件名推断版本号（与 tools/sync_firmware.py 规则一致）
- */
 function parseTagFromFileName(name) {
     const m = /[vV](\d+(?:\.\d+){1,3})/.exec(name);
     if (m) return `v${m[1]}`;
@@ -1123,9 +1164,6 @@ function formatFileDate(ms) {
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-/**
- * 格式角标（BIN / HEX / ELF）
- */
 function createFormatBadge(fileName) {
     const ext = (fileName.split('.').pop() || '').toUpperCase();
     if (!['BIN', 'HEX', 'ELF'].includes(ext)) return null;
@@ -1135,11 +1173,6 @@ function createFormatBadge(fileName) {
     return badge;
 }
 
-/**
- * 构建固件信息块（在线列表与本地文件共用）
- * @param {{tag:string, name?:string, publishedAt?:string, fileName:string, size:number, prerelease?:boolean}} fw
- * @param {{isLatest?:boolean}} opts
- */
 function buildFirmwareInfo(fw, opts = {}) {
     const info = document.createElement('div');
     info.className = 'release-info';
@@ -1154,13 +1187,13 @@ function buildFirmwareInfo(fw, opts = {}) {
     if (opts.isLatest) {
         const badge = document.createElement('span');
         badge.className = 'release-badge';
-        badge.textContent = '最新';
+        badge.textContent = t('flash.badgeLatest');
         title.appendChild(badge);
     }
     if (fw.prerelease) {
         const badge = document.createElement('span');
         badge.className = 'release-badge release-badge-pre';
-        badge.textContent = '预发布';
+        badge.textContent = t('flash.badgePrerelease');
         title.appendChild(badge);
     }
 
@@ -1180,8 +1213,8 @@ function buildFirmwareInfo(fw, opts = {}) {
 
 function renderFirmwareList(listEl, list) {
     if (!list.length) {
-        listEl.innerHTML = '<div class="release-hint">暂无可用固件，请稍后点「刷新固件」重试。</div>';
-        console.warn(`[在线烧录] ${MANIFEST_URL} 里没有可用条目`);
+        listEl.innerHTML = `<div class="release-hint">${escapeHtml(t('flash.emptyList'))}</div>`;
+        console.warn(`[online-flash] No entries found in ${MANIFEST_URL}`);
         return;
     }
 
@@ -1218,22 +1251,15 @@ function renderFirmwareSelection() {
     });
 }
 
-/**
- * 取固件列表（只读站点 firmware/manifest.json）
- * @returns {Promise<Array>}
- */
 async function fetchFirmwares(force) {
     if (firmwareCache && !force) return firmwareCache;
     firmwareCache = await fetchLocalManifest();
     return firmwareCache;
 }
 
-/**
- * 读站点 firmware/manifest.json
- */
 async function fetchLocalManifest() {
     const res = await fetch(MANIFEST_URL, { cache: 'no-store' });
-    if (!res.ok) throw new Error(`清单 HTTP ${res.status}`);
+    if (!res.ok) throw new Error(t('flash.errManifestHttp', { status: res.status }));
 
     const data = await res.json();
     const list = Array.isArray(data.firmwares) ? data.firmwares : [];
@@ -1251,56 +1277,42 @@ async function fetchLocalManifest() {
         }));
 }
 
-/**
- * 读取选中固件（站点同源），返回 Uint8Array
- *
- * 完整性靠清单里的 sha256：
- * - `.bin` 是裸数据，没有任何内部校验，必须靠它兜底；
- * - `.hex` 自带逐行校验和，清单里不填 sha256 就跳过这一步
- *   （.hex 是文本，git 的 CRLF/LF 规范化会改变字节数，登记了反而容易误报）。
- */
 async function downloadFirmware(fw) {
     const url = `./${FIRMWARE_DIR}/${encodeURIComponent(fw.fileName)}?v=${encodeURIComponent(fw.tag)}`;
-    appendLog(`正在读取固件 ${fw.tag}…`);
+    appendLog(t('flash.logReadingFw', { tag: fw.tag }));
 
     const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) {
-        console.warn(`[在线烧录] 固件读取失败 ${url}`, res.status);
-        throw new Error(`固件读取失败（HTTP ${res.status}）`);
+        console.warn(`[online-flash] Failed to fetch firmware ${url}`, res.status);
+        throw new Error(t('flash.errFirmwareHttp', { status: res.status }));
     }
 
     const bytes = await readBodyWithProgress(res, fw.size);
 
     if (!fw.sha256) {
-        appendLog('清单未登记 SHA-256，跳过完整性校验');
+        appendLog(t('flash.logNoSha256'));
         return bytes;
     }
 
-    appendLog(`校验 SHA-256…（期望 ${fw.sha256}）`);
+    appendLog(t('flash.logVerifyingSha256', { sha256: fw.sha256 }));
     const started = performance.now();
     const actual = await sha256Hex(bytes);
     const cost = Math.max(1, Math.round(performance.now() - started));
 
     if (actual !== fw.sha256) {
-        appendLog(`SHA-256 不匹配：期望 ${fw.sha256}，实际 ${actual}`, true);
-        console.warn(`[在线烧录] SHA-256 不匹配 expect=${fw.sha256} actual=${actual}`);
-        throw new Error('固件完整性校验失败（SHA-256 不匹配），请刷新固件清单后重试');
+        appendLog(t('flash.logSha256Mismatch', { expected: fw.sha256, actual }), true);
+        console.warn(`[online-flash] SHA-256 mismatch expect=${fw.sha256} actual=${actual}`);
+        throw new Error(t('flash.errSha256Mismatch'));
     }
-    appendLog(`SHA-256 校验通过（实际 ${actual}，${formatBytes(bytes.length)}，${cost} ms）`);
+    appendLog(t('flash.logSha256Pass', { actual, size: formatBytes(bytes.length), cost }));
     return bytes;
 }
 
-/**
- * 计算字节流的 SHA-256（小写十六进制）
- */
 async function sha256Hex(bytes) {
     const digest = await crypto.subtle.digest('SHA-256', bytes);
     return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/**
- * 流式读取响应体，同时更新下载进度
- */
 async function readBodyWithProgress(res, expectedSize) {
     const total = Number(res.headers.get('content-length')) || expectedSize || 0;
 
@@ -1322,7 +1334,9 @@ async function readBodyWithProgress(res, expectedSize) {
         const statusEl = document.getElementById('flash-status');
         if (bar && total > 0) bar.style.width = `${((received / total) * 100).toFixed(1)}%`;
         if (statusEl) {
-            statusEl.textContent = `状态: 下载中 ${formatBytes(received)}` + (total ? ` / ${formatBytes(total)}` : '');
+            statusEl.textContent = total
+                ? t('flash.statusDownloadingTotal', { received: formatBytes(received), total: formatBytes(total) })
+                : t('flash.statusDownloading', { received: formatBytes(received) });
         }
     }
 
@@ -1335,65 +1349,65 @@ async function readBodyWithProgress(res, expectedSize) {
     return out;
 }
 
-/**
- * 在线烧录：读取站点固件并烧录
- */
 async function handleOnlineFlash() {
     const statusEl = document.getElementById('flash-status');
     const flashBtn = document.getElementById('btn-flash');
 
     if (!firmwareCache || !firmwareCache.length) {
-        await showMessage('提示', '暂无可用固件，请稍后点「刷新固件」重试');
+        await showMessage(t('flash.promptTitle'), t('flash.noFirmwareAvailable'));
         return;
     }
 
     if (!selectedFirmwareFile) {
-        await showMessage('提示', '请先选择一个固件版本');
+        await showMessage(t('flash.promptTitle'), t('flash.selectVersionFirst'));
         return;
     }
     const fw = firmwareCache.find((f) => f.fileName === selectedFirmwareFile);
     if (!fw) {
-        await showMessage('提示', '版本信息已失效，请点「刷新固件」重试');
+        await showMessage(t('flash.promptTitle'), t('flash.versionExpired'));
         return;
     }
 
     let finishedOk = false;
     setBusy(true);
     try {
-        if (flashBtn) flashBtn.textContent = '烧录中...';
-        if (statusEl) statusEl.textContent = `状态: 读取 ${fw.tag} 固件`;
+        if (flashBtn) flashBtn.textContent = t('flash.btnFlashing');
+        if (statusEl) statusEl.textContent = t('flash.statusReadingFw', { tag: fw.tag });
 
         const bytes = await downloadFirmware(fw);
-        appendLog(`固件就绪: ${fw.fileName}（${formatBytes(bytes.length)}）`);
+        appendLog(t('flash.logFwReady', { fileName: fw.fileName, size: formatBytes(bytes.length) }));
 
-        // 必须带文件名解析：否则 .hex 会被当成裸二进制写入
         const image = parseFirmware(bytes, fw.fileName);
-        appendLog(`解析格式: ${image.format}，基地址 0x${(image.baseAddress || 0).toString(16)}，镜像体积 ${formatBytes(image.data.length)}`);
+        appendLog(t('flash.logImageParsed', {
+            format: image.format,
+            baseAddress: (image.baseAddress || 0).toString(16),
+            size: formatBytes(image.data.length),
+        }));
 
         const check = validateFirmwareImage(image);
         if (!check.ok) {
-            appendLog(`烧录拦截: ${check.reason}`, true);
-            if (statusEl) statusEl.textContent = '状态: 固件校验拦截';
-            await showMessage('固件体积/地址拦截', check.reason);
+            appendLog(t('flash.logFlashBlocked', { reason: check.reason }), true);
+            if (statusEl) statusEl.textContent = t('flash.statusFlashBlocked');
+            await showMessage(t('flash.interceptTitle'), check.reason);
             return;
         }
 
-        if (statusEl) statusEl.textContent = '状态: 烧录中';
+        if (statusEl) statusEl.textContent = t('flash.statusFlashing');
         lastPhase = '';
         lastMilestone = -1;
         await flasher.flash(image, readFlashOptions());
 
-        if (statusEl) statusEl.textContent = '状态: 烧录完成';
-        appendLog('烧录完成');
-        await showMessage('烧录完成', `${fw.tag} 固件烧录成功，设备已重置。`);
+        if (statusEl) statusEl.textContent = t('flash.statusFlashDone');
+        appendLog(t('flash.logFlashDone'));
+        await showMessage(t('flash.flashSuccessTitle'), t('flash.flashOnlineSuccessMsg', { tag: fw.tag }));
         finishedOk = true;
     } catch (err) {
-        if (statusEl) statusEl.textContent = '状态: 烧录失败';
-        appendLog(`烧录失败: ${err.message || err}`, true);
-        await showMessage('烧录失败', err.message || String(err));
+        if (statusEl) statusEl.textContent = t('flash.statusFlashFailed');
+        appendLog(t('flash.logFlashFailed', { message: err.message || err }), true);
+        await showMessage(t('flash.flashFailedTitle'), err.message || String(err));
     } finally {
         setBusy(false);
-        if (flashBtn) flashBtn.textContent = '烧录';
+        if (flashBtn) flashBtn.textContent = t('flash.btnFlash');
     }
 
     if (finishedOk) {
@@ -1401,16 +1415,12 @@ async function handleOnlineFlash() {
     }
 }
 
-/**
- * 读取烧录选项
- */
 function readFlashOptions() {
-    return {
-        erase: getOptionChecked('opt-erase', true),
-        verify: getOptionChecked('opt-verify', true),
-        reset: getOptionChecked('opt-reset', true),
-        unprotect: getOptionChecked('opt-unprotect', false),
-    };
+    flashOptionsState.erase = getOptionChecked('opt-erase', flashOptionsState.erase);
+    flashOptionsState.verify = getOptionChecked('opt-verify', flashOptionsState.verify);
+    flashOptionsState.reset = getOptionChecked('opt-reset', flashOptionsState.reset);
+    flashOptionsState.unprotect = getOptionChecked('opt-unprotect', flashOptionsState.unprotect);
+    return { ...flashOptionsState };
 }
 
 function formatBytes(n) {
@@ -1420,23 +1430,14 @@ function formatBytes(n) {
     return `${(n / 1024 / 1024).toFixed(2)} MB`;
 }
 
-function escapeHtml(str) {
-    return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-}
-
 function formatBytesHex(bytes) {
     if (!bytes || !bytes.length) return '';
     return Array.from(bytes, (b) => (b & 0xff).toString(16).padStart(2, '0')).join('').toUpperCase();
 }
 
 function formatBootloaderVersion(bytes) {
-    if (!bytes || !bytes.length) return '未知';
+    if (!bytes || !bytes.length) return t('flash.unknown');
     const hexStr = formatBytesHex(bytes);
-    // WCH BootROM 版本号常见格式：[0x00, major, minor, 0x00] 或 [major, minor, ...]
     if (bytes.length >= 3 && bytes[0] === 0 && bytes[1] > 0) {
         return `v${bytes[1]}.${bytes[2]} (${hexStr})`;
     }
@@ -1458,32 +1459,33 @@ function formatRegisterFields(fields) {
     });
 }
 
-function logChipDiagnostics(info, title = '芯片诊断信息') {
+function logChipDiagnostics(info, title = t('flash.diagTitle')) {
     if (!info) return;
-    const flashSizeText = info.chip?.flashSize ? formatBytes(info.chip.flashSize) : '未知';
+    const unknownText = t('flash.unknown');
+    const flashSizeText = info.chip?.flashSize ? formatBytes(info.chip.flashSize) : unknownText;
     const btverText = formatBootloaderVersion(info.bootloader);
-    const uidHex = formatBytesHex(info.uid) || '未知';
+    const uidHex = formatBytesHex(info.uid) || unknownText;
     const isProtected = Boolean(info.codeFlashProtected);
 
     appendLog(`--- ${title} ---`);
-    appendLog(`芯片型号: ${info.name || '未知'}`);
-    appendLog(`Flash 容量: ${flashSizeText}`);
-    appendLog(`Bootloader: ${btverText}`);
-    appendLog(`读保护: ${isProtected ? '已保护' : '未保护'}`);
-    appendLog(`UID: ${uidHex}`);
+    appendLog(`${t('flash.diagChipModel')}: ${info.name || unknownText}`);
+    appendLog(`${t('flash.diagFlashSize')}: ${flashSizeText}`);
+    appendLog(`${t('flash.diagBootloader')}: ${btverText}`);
+    appendLog(`${t('flash.diagReadProtect')}: ${isProtected ? t('flash.diagProtected') : t('flash.diagUnprotected')}`);
+    appendLog(`${t('flash.diagUid')}: ${uidHex}`);
 
     const regs = Array.isArray(info.config) ? info.config : [];
     for (const reg of regs) {
         const expSuffix = reg.explanation ? ` (${reg.explanation})` : '';
-        appendLog(`选项字节 ${reg.name}: ${formatHex32(reg.value)}${expSuffix}`);
+        appendLog(`${t('flash.diagOptionBytes')} ${reg.name}: ${formatHex32(reg.value)}${expSuffix}`);
         const fieldItems = formatRegisterFields(reg.fields);
         if (fieldItems.length > 0) {
-            appendLog(`位字段 ${reg.name}: ${fieldItems.join(' · ')}`);
+            appendLog(`${t('flash.diagBitFields')} ${reg.name}: ${fieldItems.join(' · ')}`);
         }
     }
 
     const ua = typeof navigator !== 'undefined' && navigator?.userAgent ? ` / ${navigator.userAgent}` : '';
-    appendLog(`环境: 烧录器 ${FLASHER_VERSION}${ua}`);
+    appendLog(`${t('flash.diagEnv')}: ${t('flash.flasherBadge', { version: FLASHER_VERSION })}${ua}`);
     appendLog('--------------------');
 }
 
@@ -1493,7 +1495,7 @@ function buildChipConfigRow(regs) {
 
     const cfgTitle = document.createElement('span');
     cfgTitle.className = 'chip-detail-label';
-    cfgTitle.textContent = '选项字节';
+    cfgTitle.textContent = t('flash.diagOptionBytes');
     cfgRow.appendChild(cfgTitle);
 
     const pillsWrap = document.createElement('div');
@@ -1538,7 +1540,7 @@ function buildChipConfigRow(regs) {
         details.className = 'chip-fields-details';
 
         const summary = document.createElement('summary');
-        summary.textContent = '位字段';
+        summary.textContent = t('flash.diagBitFields');
         details.appendChild(summary);
 
         const body = document.createElement('div');
@@ -1576,7 +1578,7 @@ function buildStatusBar() {
         dot.className = 'status-dot disconnected';
 
         const text = document.createElement('span');
-        text.textContent = '未连接';
+        text.textContent = t('flash.statusDisconnected');
 
         info.appendChild(dot);
         info.appendChild(text);
@@ -1586,7 +1588,7 @@ function buildStatusBar() {
 
         const version = document.createElement('span');
         version.className = 'status-chip';
-        version.textContent = `烧录器 ${FLASHER_VERSION}`;
+        version.textContent = t('flash.flasherBadge', { version: FLASHER_VERSION });
         right.appendChild(version);
 
         bar.appendChild(info);
@@ -1603,15 +1605,16 @@ function buildStatusBar() {
     dot.className = 'status-dot connected';
     mainRow.appendChild(dot);
 
-    const flashSizeText = chipInfo.chip?.flashSize ? formatBytes(chipInfo.chip.flashSize) : '未知';
+    const unknownText = t('flash.unknown');
+    const flashSizeText = chipInfo.chip?.flashSize ? formatBytes(chipInfo.chip.flashSize) : unknownText;
     const btverText = formatBootloaderVersion(chipInfo.bootloader);
-    const uidHex = formatBytesHex(chipInfo.uid) || '未知';
+    const uidHex = formatBytesHex(chipInfo.uid) || unknownText;
     const isProtected = Boolean(chipInfo.codeFlashProtected);
 
     const items = [
-        { label: '芯片型号', value: chipInfo.name || '未知' },
-        { label: 'Flash 容量', value: flashSizeText },
-        { label: 'Bootloader', value: btverText },
+        { label: t('flash.diagChipModel'), value: chipInfo.name || unknownText },
+        { label: t('flash.diagFlashSize'), value: flashSizeText },
+        { label: t('flash.diagBootloader'), value: btverText },
     ];
 
     for (const item of items) {
@@ -1632,10 +1635,10 @@ function buildStatusBar() {
     protCell.className = 'chip-detail-item';
     const protLbl = document.createElement('span');
     protLbl.className = 'chip-detail-label';
-    protLbl.textContent = '读保护';
+    protLbl.textContent = t('flash.diagReadProtect');
     const protBadge = document.createElement('span');
     protBadge.className = `chip-protect-badge ${isProtected ? 'is-protected' : 'is-unprotected'}`;
-    protBadge.textContent = isProtected ? '已保护' : '未保护';
+    protBadge.textContent = isProtected ? t('flash.diagProtected') : t('flash.diagUnprotected');
     protCell.appendChild(protLbl);
     protCell.appendChild(protBadge);
     mainRow.appendChild(protCell);
@@ -1647,7 +1650,7 @@ function buildStatusBar() {
     uidCell.className = 'chip-detail-item';
     const uidLbl = document.createElement('span');
     uidLbl.className = 'chip-detail-label';
-    uidLbl.textContent = 'UID';
+    uidLbl.textContent = t('flash.diagUid');
     const uidVal = document.createElement('code');
     uidVal.className = 'chip-uid-mono';
     uidVal.textContent = uidHex;
@@ -1659,17 +1662,17 @@ function buildStatusBar() {
         copyUidBtn.type = 'button';
         copyUidBtn.className = 'btn-copy-inline';
         copyUidBtn.id = 'btn-copy-uid';
-        copyUidBtn.textContent = '复制';
+        copyUidBtn.textContent = t('common.copy');
         copyUidBtn.addEventListener('click', async () => {
             try {
                 await copyTextToClipboard(uidHex);
-                copyUidBtn.textContent = '已复制';
+                copyUidBtn.textContent = t('common.copied');
                 setTimeout(() => {
                     const btn = document.getElementById('btn-copy-uid');
-                    if (btn) btn.textContent = '复制';
+                    if (btn) btn.textContent = t('common.copy');
                 }, 1500);
             } catch (err) {
-                await showMessage('复制失败', err && err.message ? err.message : String(err));
+                await showMessage(t('common.copyFailed'), err && err.message ? err.message : String(err));
             }
         });
         uidCell.appendChild(copyUidBtn);
@@ -1678,7 +1681,7 @@ function buildStatusBar() {
 
     const version = document.createElement('span');
     version.className = 'status-chip';
-    version.textContent = `烧录器 ${FLASHER_VERSION}`;
+    version.textContent = t('flash.flasherBadge', { version: FLASHER_VERSION });
     right.appendChild(version);
 
     mainRow.appendChild(right);

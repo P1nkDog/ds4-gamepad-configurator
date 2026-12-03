@@ -302,10 +302,15 @@ body {
   transition: border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
 }
 
-.lang-switch-btn:hover {
+.lang-switch-btn:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent);
   background: var(--accent-soft);
+}
+
+.lang-switch-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .lang-switch-btn:focus-visible {
