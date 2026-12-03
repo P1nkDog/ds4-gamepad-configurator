@@ -8,6 +8,8 @@
  *   USB_MODE_CDC（启动即清零，下次重启自动回 HID）。
  */
 
+import { t } from './i18n/index.js';
+
 const DS4_AUTH_FILTER = {
     vendorId: 0x054C,
     productId: 0x09CC,
@@ -36,7 +38,7 @@ function isMatchingDs4AuthDevice(device) {
  */
 export async function switchGamepadToCdc() {
     if (!('hid' in navigator)) {
-        throw new Error('当前浏览器不支持 WebHID API，请使用 Chrome 或 Edge 浏览器（需在 https:// 或 localhost 环境下打开）');
+        throw new Error(t('cdc.webhidUnsupported'));
     }
 
     // 优先免弹窗复用已授权设备
@@ -53,7 +55,7 @@ export async function switchGamepadToCdc() {
             filters: [DS4_AUTH_FILTER],
         });
         if (!devices || devices.length === 0) {
-            throw new DOMException('用户取消选择手柄设备', 'NotFoundError');
+            throw new DOMException(t('cdc.userCancelled'), 'NotFoundError');
         }
         device = devices[0];
     }

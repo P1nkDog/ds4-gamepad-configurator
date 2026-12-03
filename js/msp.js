@@ -8,6 +8,8 @@
  */
 
 // 命令码（与固件 msp_protocol.h 保持一致）
+import { t } from './i18n/index.js';
+
 export const MSP_CMD = {
     API_VERSION:    0x01,
     FC_VARIANT:     0x02,
@@ -160,7 +162,7 @@ export class MspProtocol {
                 if (byte === this.rxCrc) {
                     this._handleResponse(this.rxCmd, this.rxPayload, this.isError);
                 } else {
-                    console.warn('MSP CRC 错误');
+                    console.warn(t('msp.crcError'));
                 }
                 this.state = 'IDLE';
                 break;

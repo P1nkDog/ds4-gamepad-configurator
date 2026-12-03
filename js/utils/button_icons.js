@@ -12,6 +12,8 @@
  *   常态 = 原图粉色；选中态 = 浅色主题纯黑 / 深色主题纯白。
  */
 
+import { t } from '../i18n/index.js';
+
 /** 图标文件名（不含扩展名），顺序即 18 枚图标的规范次序 */
 export const BUTTON_ICON_KEYS = [
     'up', 'right', 'down', 'left',
@@ -139,7 +141,7 @@ export function fillMaskTags(el, kind, mask, emptyText, labelOf, opt) {
     if (total === 0) {
         const span = document.createElement('span');
         span.className = 'ds-btn-tag is-empty';
-        span.textContent = emptyText || '无';
+        span.textContent = emptyText || t('buttons.none');
         el.appendChild(span);
     } else if (total > count) {
         const more = document.createElement('span');

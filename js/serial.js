@@ -4,6 +4,8 @@
  * 提供连接、断开、发送、接收功能（用于配置页面的 MSP 通信）
  */
 
+import { t } from './i18n/index.js';
+
 export class SerialPort {
     constructor() {
         this.port = null;
@@ -23,7 +25,7 @@ export class SerialPort {
     async open(baudRate = 115200) {
         try {
             if (!('serial' in navigator)) {
-                throw new Error('此浏览器不支持 Web Serial API，请使用 Chrome 或 Edge 浏览器');
+                throw new Error(t('serial.unsupported'));
             }
 
             this.port = await navigator.serial.requestPort();
@@ -34,7 +36,7 @@ export class SerialPort {
 
             // 监听物理断开事件
             this._onDisconnectEvent = () => {
-                console.log('USB 设备物理断开');
+                console.log(t('serial.usbDisconnected'));
                 this.connected = false;
                 if (this.onDisconnect) this.onDisconnect();
             };
@@ -43,7 +45,7 @@ export class SerialPort {
             this._startReading();
             return true;
         } catch (err) {
-            console.error('串口打开失败:', err);
+            console.error(t('serial.openFailed'), err);
             this.port = null;
             this.writer = null;
             this.connected = false;
@@ -104,14 +106,14 @@ export class SerialPort {
      */
     async write(data) {
         if (!this.connected || !this.writer) {
-            console.error('串口未连接');
+            console.error(t('serial.notConnected'));
             return false;
         }
         try {
             await this.writer.write(data);
             return true;
         } catch (err) {
-            console.error('发送失败:', err);
+            console.error(t('serial.sendFailed'), err);
             return false;
         }
     }
@@ -133,7 +135,7 @@ export class SerialPort {
             } catch (err) {
                 // USB 断开时会抛出 NetworkError，正常处理
                 if (this.connected) {
-                    console.warn('读取中断:', err.message);
+                    console.warn(t('serial.readAborted'), err.message);
                     this.connected = false;
                     if (this.onDisconnect) this.onDisconnect();
                 }

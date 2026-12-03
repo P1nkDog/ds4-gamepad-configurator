@@ -25,6 +25,7 @@ import {
     normalizeMacroSlot,
 } from './tabs/macro.js';
 import { PHYSICAL_BUTTONS, DS4_LOGICAL_MASK_ALL } from './tabs/button_map.js';
+import { t } from './i18n/index.js';
 
 //--------------------------------------------------------------------+
 // 常量
@@ -36,8 +37,10 @@ export const SCHEMA_VERSION = 1;
 /** 配置套数（与固件 CONFIG_PROFILE_COUNT 一致） */
 export const PROFILE_COUNT = 4;
 
-/** 默认配置名（与固件 fill_default_profile_meta 一致） */
-export const DEFAULT_PROFILE_NAMES = ['配置 1', '配置 2', '配置 3', '配置 4'];
+/** 获取按当前语言生成的默认配置名列表（与固件 fill_default_profile_meta 一致） */
+export function getDefaultProfileNames() {
+    return Array.from({ length: PROFILE_COUNT }, (_, i) => t('profileIo.defaultProfile', { n: i + 1 }));
+}
 
 const BUTTON_MAP_LEN = 26;
 const CALIB_MAX = 4095;
@@ -55,8 +58,7 @@ const PROFILE_NAME_MAX_BYTES = PROFILE_NAME_BYTES - 1; // 31
 const TRIGGER_MASK_ALL = 0x03ffffff;
 const MACRO_FLAG_BLOCK_TRIGGER = 0x01;
 
-// 摘要里用的短模式名（与 macro.js 的 MODE_NAMES 同序：ONCE / HOLD / TOGGLE）
-const MODE_SHORT = ['单次', '按住', '开关'];
+const MODE_SHORT_KEYS = ['profileIo.modeShortOnce', 'profileIo.modeShortHold', 'profileIo.modeShortToggle'];
 
 const utf8Encoder = new TextEncoder();
 
@@ -107,7 +109,7 @@ export function truncateProfileName(name, fallback = DEFAULT_PROFILE_NAMES[0]) {
  * @param {string} [fallback]
  * @returns {string}
  */
-export function sanitizeFilename(name, fallback = '配置文件') {
+export function sanitizeFilename(name, fallback = t('profileIo.defaultFilename')) {
     let s = String(name == null ? '' : name);
     s = s.replace(/[\\/:*?"<>|\u0000-\u001F]/g, '');
     s = s.replace(/\s+/g, ' ').trim();
@@ -116,11 +118,11 @@ export function sanitizeFilename(name, fallback = '配置文件') {
     if (!s) {
         s = String(fallback == null ? '' : fallback).replace(/[\\/:*?"<>|\u0000-\u001F]/g, '').trim();
     }
-    if (!s) s = '配置文件';
+    if (!s) s = t('profileIo.defaultFilename');
 
     if (s.length > 60) {
         s = s.slice(0, 60).trim();
-        if (!s) s = '配置文件';
+        if (!s) s = t('profileIo.defaultFilename');
     }
     return s;
 }
@@ -270,11 +272,11 @@ export function buildFullBackupExport(activeModel, allProfilesData) {
     };
 
     if (missing.length) {
-        data.warnings = [`配置 ${missing.map((i) => i + 1).join('、')} 缺少数据，已按默认值导出`];
+        data.warnings = [t('profileIo.missingProfilesExport', { list: missing.map((i) => i + 1).join(', ') })];
     }
 
     return {
-        filename: `全板备份_${formatLocalDate()}.json`,
+        filename: t('profileIo.fullBackupFilename', { date: formatLocalDate() }),
         jsonText: JSON.stringify(data, null, 2),
         data,
     };
@@ -293,7 +295,7 @@ export function triggerJsonDownload(filename, jsonText) {
         return false;
     }
 
-    const name = sanitizeFilename(filename, '配置文件.json');
+    const name = sanitizeFilename(filename, t('profileIo.defaultFilenameJson'));
     const safeName = name.toLowerCase().endsWith('.json') ? name : `${name}.json`;
 
     const blob = new Blob(['\uFEFF' + String(jsonText == null ? '' : jsonText)], {
@@ -357,7 +359,7 @@ function physicalLabel(bit) {
 /** 26 位物理掩码 → `L1 + △` / `未绑定` */
 export function physicalMaskLabel(mask) {
     const m = (Number(mask) || 0) & TRIGGER_MASK_ALL;
-    if (m === 0) return '未绑定';
+    if (m === 0) return t('profileIo.unbound');
 
     const bits = [];
     for (let bit = 0; bit < 26; bit++) {
@@ -365,7 +367,7 @@ export function physicalMaskLabel(mask) {
     }
     bits.sort((a, b) => (bitRank(a) - bitRank(b)) || (a - b));
 
-    return bits.length ? bits.map(physicalLabel).join(' + ') : '未绑定';
+    return bits.length ? bits.map(physicalLabel).join(' + ') : t('profileIo.unbound');
 }
 
 //--------------------------------------------------------------------+
@@ -385,45 +387,45 @@ function buildMacroEntry(rawSlot, slotIndex, warnings = null) {
 
     // 记录被固件级边界"悄悄改掉"的字段：导入时用户需要知道文件里有东西没被原样接受
     if (Array.isArray(warnings) && rawSlot && typeof rawSlot === 'object' && !Array.isArray(rawSlot)) {
-        const tag = `宏 ${slotIndex + 1}`;
+        const tag = t('profileIo.macroTag', { n: slotIndex + 1 });
 
         const rawMode = Number(rawSlot.mode);
         if (rawSlot.mode !== undefined && rawSlot.mode !== null
             && !(Number.isInteger(rawMode) && rawMode >= 0 && rawMode <= 2)) {
-            warnings.push(`${tag} 的执行模式 ${JSON.stringify(rawSlot.mode)} 非法，已按「单次执行」处理`);
+            warnings.push(t('profileIo.invalidMode', { tag, mode: JSON.stringify(rawSlot.mode) }));
         }
 
         const rawHold = Number(rawSlot.holdMs);
         if (rawSlot.holdMs !== undefined && rawSlot.holdMs !== null
             && (!Number.isFinite(rawHold) || rawHold < 0 || rawHold > 10000)) {
-            warnings.push(`${tag} 的长按阈值 ${JSON.stringify(rawSlot.holdMs)} 超出 0~10000ms，已钳位`);
+            warnings.push(t('profileIo.holdMsClamped', { tag, holdMs: JSON.stringify(rawSlot.holdMs) }));
         }
 
         const rawCount = Number(rawSlot.stepCount);
         if (rawSlot.stepCount !== undefined && rawSlot.stepCount !== null
             && (!Number.isInteger(rawCount) || rawCount < 0 || rawCount > 16)) {
-            warnings.push(`${tag} 的步数 ${JSON.stringify(rawSlot.stepCount)} 超出 0~16，已钳位`);
+            warnings.push(t('profileIo.stepCountClamped', { tag, stepCount: JSON.stringify(rawSlot.stepCount) }));
         }
 
         const rawTrigger = Number(rawSlot.triggerMask);
         if (Number.isFinite(rawTrigger) && ((rawTrigger >>> 0) & 0xfc000000) !== 0) {
-            warnings.push(`${tag} 的触发掩码含 26 位以外的非法位，已过滤`);
+            warnings.push(t('profileIo.triggerMaskFiltered', { tag }));
         }
 
         if (Array.isArray(rawSlot.steps) && rawSlot.steps.length > 16) {
-            warnings.push(`${tag} 有 ${rawSlot.steps.length} 步，超出上限 16，已截断`);
+            warnings.push(t('profileIo.stepsTruncated', { tag, count: rawSlot.steps.length }));
         }
     }
 
     const triggerLabel = physicalMaskLabel(slot.triggerMask);
-    const modeName = MODE_SHORT[slot.mode] || MODE_SHORT[0];
+    const modeName = t(MODE_SHORT_KEYS[slot.mode] || MODE_SHORT_KEYS[0]);
 
     let summary;
     if (valid) {
-        summary = `${slot.stepCount} 步 · ${modeName} · 触发: ${triggerLabel}`;
-        if (slot.holdMs > 0) summary += ` · 长按 ${slot.holdMs}ms`;
+        summary = t('profileIo.macroSummary', { steps: slot.stepCount, mode: modeName, trigger: triggerLabel });
+        if (slot.holdMs > 0) summary += t('profileIo.macroSummaryHold', { ms: slot.holdMs });
     } else {
-        summary = `空槽位（${reason}）`;
+        summary = t('profileIo.emptySlotSummary', { reason });
     }
 
     return {
@@ -456,7 +458,7 @@ function parseCalib(raw, warnings) {
     for (const axis of ['lx', 'ly', 'rx', 'ry']) {
         const c = raw[axis];
         if (!c || typeof c !== 'object') {
-            warnings.push(`校准 ${axis} 缺失，已跳过`);
+            warnings.push(t('profileIo.calibMissing', { axis }));
             continue;
         }
 
@@ -469,7 +471,7 @@ function parseCalib(raw, warnings) {
         const ordered = numeric && min < center && center < max;
 
         if (!(inRange && ordered)) {
-            warnings.push(`校准 ${axis} 非法（需 0 ≤ min < center < max ≤ 4095），已跳过`);
+            warnings.push(t('profileIo.calibInvalid', { axis }));
             continue;
         }
 
@@ -491,7 +493,7 @@ function parseHardware(raw, warnings) {
         if (Number.isInteger(n) && n >= 0 && n <= POLL_RATE_MAX) {
             pollRate = n;
         } else {
-            warnings.push(`回报率 ${JSON.stringify(h.pollRate)} 非法（需 0~5 的整数），已忽略`);
+            warnings.push(t('profileIo.pollRateInvalid', { val: JSON.stringify(h.pollRate) }));
         }
     }
 
@@ -507,7 +509,7 @@ function parseSystemGlobal(raw, warnings) {
     } else if (g.shortcutEnable === 0 || g.shortcutEnable === 1) {
         shortcutEnable = g.shortcutEnable === 1;
     } else if (g.shortcutEnable !== undefined && g.shortcutEnable !== null) {
-        warnings.push('盲切开关取值非法（需 true / false），已忽略');
+        warnings.push(t('profileIo.shortcutInvalid'));
     }
 
     return { shortcutEnable };
@@ -521,22 +523,29 @@ function parseGamepadSettings(raw, profileIndex, warnings) {
 
         const n = Number(g[key]);
         if (!Number.isFinite(n)) {
-            warnings.push(`配置 ${profileIndex + 1} 的${label}不是数值，已用默认 ${dflt}`);
+            warnings.push(t('profileIo.notNumberFallback', { n: profileIndex + 1, label, dflt }));
             return dflt;
         }
 
         const clamped = clampInt(n, min, max, dflt);
         if (clamped !== Math.round(n)) {
-            warnings.push(`配置 ${profileIndex + 1} 的${label} ${Math.round(n)} 超出 ${min}~${max}，已钳位为 ${clamped}`);
+            warnings.push(t('profileIo.clampedValue', {
+                n: profileIndex + 1,
+                label,
+                val: Math.round(n),
+                min,
+                max,
+                clamped,
+            }));
         }
         return clamped;
     };
 
     return {
-        deadzoneLeft: take('deadzoneLeft', 0, DEADZONE_MAX, DEADZONE_DEFAULT, '左死区'),
-        deadzoneRight: take('deadzoneRight', 0, DEADZONE_MAX, DEADZONE_DEFAULT, '右死区'),
-        invertMask: take('invertMask', 0, INVERT_MASK_ALL, 0, '反转掩码'),
-        debounceMs: take('debounceMs', 0, DEBOUNCE_MAX, DEBOUNCE_DEFAULT, '消抖时间'),
+        deadzoneLeft: take('deadzoneLeft', 0, DEADZONE_MAX, DEADZONE_DEFAULT, t('profileIo.labelDeadzoneLeft')),
+        deadzoneRight: take('deadzoneRight', 0, DEADZONE_MAX, DEADZONE_DEFAULT, t('profileIo.labelDeadzoneRight')),
+        invertMask: take('invertMask', 0, INVERT_MASK_ALL, 0, t('profileIo.labelInvertMask')),
+        debounceMs: take('debounceMs', 0, DEBOUNCE_MAX, DEBOUNCE_DEFAULT, t('profileIo.labelDebounceMs')),
     };
 }
 
@@ -545,13 +554,17 @@ function parseButtonMap(raw, profileIndex, warnings) {
 
     if (!Array.isArray(raw)) {
         if (raw !== undefined && raw !== null) {
-            warnings.push(`配置 ${profileIndex + 1} 的 buttonMap 不是数组，已用全 0（禁用）`);
+            warnings.push(t('profileIo.buttonMapNotArray', { n: profileIndex + 1 }));
         }
         return out;
     }
 
     if (raw.length !== BUTTON_MAP_LEN) {
-        warnings.push(`配置 ${profileIndex + 1} 的 buttonMap 长度 ${raw.length} ≠ ${BUTTON_MAP_LEN}，已按前 ${BUTTON_MAP_LEN} 项处理`);
+        warnings.push(t('profileIo.buttonMapLengthMismatch', {
+            n: profileIndex + 1,
+            len: raw.length,
+            expected: BUTTON_MAP_LEN,
+        }));
     }
 
     let filtered = 0;
@@ -563,7 +576,11 @@ function parseButtonMap(raw, profileIndex, warnings) {
     }
 
     if (filtered) {
-        warnings.push(`配置 ${profileIndex + 1} 的 buttonMap 有 ${filtered} 项含非法位，已按 0x${DS4_LOGICAL_MASK_ALL.toString(16).toUpperCase()} 过滤`);
+        warnings.push(t('profileIo.buttonMapBitsFiltered', {
+            n: profileIndex + 1,
+            count: filtered,
+            mask: DS4_LOGICAL_MASK_ALL.toString(16).toUpperCase(),
+        }));
     }
 
     return out;
@@ -574,10 +591,10 @@ function parseButtonMap(raw, profileIndex, warnings) {
  * @returns {Object} { index, name, gamepadSettings, buttonMap, macros, macroList, validMacroCount }
  */
 function parseProfile(raw, index, warnings) {
-    const fallbackName = DEFAULT_PROFILE_NAMES[index] || `配置 ${index + 1}`;
+    const fallbackName = t('profileIo.defaultProfile', { n: index + 1 });
     const p = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : null;
 
-    if (!p) warnings.push(`配置 ${index + 1} 数据缺失，已按默认值填充`);
+    if (!p) warnings.push(t('profileIo.profileDataMissing', { n: index + 1 }));
 
     const rawMacros = (p && Array.isArray(p.macros)) ? p.macros : [];
 
@@ -597,7 +614,7 @@ function parseProfile(raw, index, warnings) {
     } else if (p && (p.jitEnable === 0 || p.jitEnable === 1)) {
         jitEnable = p.jitEnable === 1;
     } else if (p && p.jitEnable !== undefined && p.jitEnable !== null) {
-        warnings.push(`配置 ${index + 1} 的 jitEnable 取值非法（需 true / false），已按关闭处理`);
+        warnings.push(t('profileIo.jitInvalid', { n: index + 1 }));
     }
 
     return {
@@ -668,7 +685,7 @@ export function detectImportKind(data) {
 export function inspectImportData(data) {
     const kind = detectImportKind(data);
     if (!kind) {
-        return { ok: false, error: '无法识别的文件结构：既不是全板备份，也没有 profile / macros 字段' };
+        return { ok: false, error: t('profileIo.unrecognizedStructure') };
     }
 
     const warnings = [];
@@ -690,10 +707,10 @@ export function inspectImportData(data) {
 
     result.schemaOk = (schema === SCHEMA_NAME) && (version === SCHEMA_VERSION);
     if (schema && schema !== SCHEMA_NAME) {
-        warnings.push(`schema 为 "${schema}"（期望 "${SCHEMA_NAME}"），将尽力解析`);
+        warnings.push(t('profileIo.schemaMismatch', { schema, expected: SCHEMA_NAME }));
     }
     if (Number.isFinite(version) && version > SCHEMA_VERSION) {
-        warnings.push(`文件版本 ${version} 高于本页支持的 ${SCHEMA_VERSION}，未知字段会被忽略`);
+        warnings.push(t('profileIo.versionNewer', { version, supported: SCHEMA_VERSION }));
     }
 
     if (kind === 'full_backup') {
@@ -706,7 +723,7 @@ export function inspectImportData(data) {
                 result.activeProfile = n;
             } else {
                 result.activeProfile = 0;
-                warnings.push(`activeProfile ${JSON.stringify(rawActive)} 非法（需 0~3），按配置 1 处理`);
+                warnings.push(t('profileIo.activeProfileInvalid', { val: JSON.stringify(rawActive) }));
             }
         }
 
@@ -714,7 +731,7 @@ export function inspectImportData(data) {
         result.hardware = parseHardware(data.hardware, warnings);
 
         const list = Array.isArray(data.profiles) ? data.profiles : [];
-        if (!list.length) warnings.push('文件里没有 profiles 数组，4 套配置都将按默认值处理');
+        if (!list.length) warnings.push(t('profileIo.noProfilesArray'));
 
         for (let i = 0; i < PROFILE_COUNT; i++) {
             result.profiles.push(parseProfile(list[i], i, warnings));
@@ -732,7 +749,7 @@ export function inspectImportData(data) {
         result.macros = arr.slice(0, MACRO_SLOT_COUNT).map((raw, i) => buildMacroEntry(raw, i, warnings));
         result.validMacroCount = result.macros.reduce((n, e) => n + (e.valid ? 1 : 0), 0);
 
-        if (!result.macros.length) warnings.push('片段里没有可用的宏对象');
+        if (!result.macros.length) warnings.push(t('profileIo.noValidMacros'));
     }
 
     return result;
@@ -751,13 +768,13 @@ export function inspectImportJson(jsonText) {
     if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
     text = text.trim();
 
-    if (!text) return { ok: false, error: '文件内容为空' };
+    if (!text) return { ok: false, error: t('profileIo.emptyFile') };
 
     let data;
     try {
         data = JSON.parse(text);
     } catch (err) {
-        return { ok: false, error: `JSON 解析失败：${err && err.message ? err.message : String(err)}` };
+        return { ok: false, error: t('profileIo.jsonParseFailed', { message: err && err.message ? err.message : String(err) }) };
     }
 
     return inspectImportData(data);
