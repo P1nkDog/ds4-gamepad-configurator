@@ -34,7 +34,7 @@ let isBusy = false;
 let hasPairedUsbDevice = false;
 let flasher = null;
 let chipInfo = null;
-let currentFlashTab = 'local';
+let currentFlashTab = 'online';
 let firmwareCache = null;          // 固件清单数组（来自 firmware/manifest.json）
 let selectedFirmwareFile = null;   // 当前选中的在线固件文件名
 let selectedLocalFile = null;      // 当前选中的本地固件 File（跨 Tab 保持）
@@ -207,7 +207,7 @@ async function handleConnect() {
 
         chipInfo = await flasher.connect();
         connected = true;
-        currentFlashTab = 'local';
+        currentFlashTab = 'online';
     } catch (err) {
         if (err && err.name === 'NotFoundError') {
             // 用户取消选择设备
@@ -251,7 +251,7 @@ async function handleReconnect() {
 
         chipInfo = await flasher.connect();
         connected = true;
-        currentFlashTab = 'local';
+        currentFlashTab = 'online';
     } catch (err) {
         if (flasher) {
             try { await flasher.close(); } catch (e) {}
@@ -770,8 +770,8 @@ export function renderFlashPage(container) {
     // Tab 栏
     const tabs = connected
         ? [
-            { key: 'local', label: '本地烧录' },
             { key: 'online', label: '在线烧录' },
+            { key: 'local', label: '本地烧录' },
         ]
         : [];
 
