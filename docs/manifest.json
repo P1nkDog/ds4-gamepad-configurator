@@ -4,21 +4,33 @@
   "docs": [
     {
       "id": "guide",
-      "title": "使用指南",
-      "file": "README.zh-CN.md",
-      "summary": "快速开始、功能说明与常见问题"
+      "title": {
+        "zh-CN": "使用指南",
+        "en": "User Guide"
+      },
+      "file": {
+        "zh-CN": "README.zh-CN.md",
+        "en": "README.md"
+      },
+      "summary": {
+        "zh-CN": "快速开始、功能说明与常见问题",
+        "en": "Quick start, features, and FAQ"
+      }
     },
     {
       "id": "technical",
-      "title": "技术文档",
-      "file": "docs/technical.md",
-      "summary": "网页端架构、MSP/WCH ISP 协议与 UI 体系"
-    },
-    {
-      "id": "readme-en",
-      "title": "English",
-      "file": "README.md",
-      "summary": "English documentation and quick start"
+      "title": {
+        "zh-CN": "技术文档",
+        "en": "Technical Docs"
+      },
+      "file": {
+        "zh-CN": "docs/technical.md",
+        "en": "docs/technical.en.md"
+      },
+      "summary": {
+        "zh-CN": "网页端架构、MSP/WCH ISP 协议与 UI 体系",
+        "en": "Web architecture, MSP/WCH ISP protocols, and UI system"
+      }
     }
   ]
 }
