@@ -794,6 +794,11 @@ export function renderFlashPage(container) {
     contentEl.className = 'flash-content';
     page.appendChild(contentEl);
 
+    // 底部芯片详情与选项字节状态条（已连接时紧贴底边栏上方）
+    if (connected && chipInfo) {
+        page.appendChild(buildChipDetailStrip());
+    }
+
     // 底边栏
     const statusBar = buildStatusBar();
     page.appendChild(statusBar);
@@ -1410,6 +1415,194 @@ function escapeHtml(str) {
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
+}
+
+function formatBytesHex(bytes) {
+    if (!bytes || !bytes.length) return '';
+    return Array.from(bytes, (b) => (b & 0xff).toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+
+function formatBootloaderVersion(bytes) {
+    if (!bytes || !bytes.length) return '未知';
+    const hexStr = formatBytesHex(bytes);
+    // WCH BootROM 版本号常见格式：[0x00, major, minor, 0x00] 或 [major, minor, ...]
+    if (bytes.length >= 3 && bytes[0] === 0 && bytes[1] > 0) {
+        return `v${bytes[1]}.${bytes[2]} (${hexStr})`;
+    }
+    if (bytes.length >= 2 && bytes[0] > 0) {
+        return `v${bytes[0]}.${bytes[1]} (${hexStr})`;
+    }
+    return `0x${hexStr}`;
+}
+
+function formatHex32(value) {
+    return `0x${((value >>> 0).toString(16)).toUpperCase().padStart(8, '0')}`;
+}
+
+function buildChipDetailStrip() {
+    const strip = document.createElement('div');
+    strip.className = 'chip-detail-strip';
+    strip.id = 'chip-detail-strip';
+
+    const flashSizeText = chipInfo?.chip?.flashSize ? formatBytes(chipInfo.chip.flashSize) : '未知';
+    const btverText = formatBootloaderVersion(chipInfo?.bootloader);
+    const uidHex = formatBytesHex(chipInfo?.uid) || '未知';
+    const isProtected = Boolean(chipInfo?.codeFlashProtected);
+
+    // 第一行：芯片基础硬件信息
+    const baseRow = document.createElement('div');
+    baseRow.className = 'chip-detail-row';
+
+    const items = [
+        { label: '芯片型号', value: chipInfo?.name || '未知' },
+        { label: 'Flash 容量', value: flashSizeText },
+        { label: 'Bootloader', value: btverText },
+    ];
+
+    for (const item of items) {
+        const cell = document.createElement('div');
+        cell.className = 'chip-detail-item';
+        const lbl = document.createElement('span');
+        lbl.className = 'chip-detail-label';
+        lbl.textContent = item.label;
+        const val = document.createElement('span');
+        val.className = 'chip-detail-val';
+        val.textContent = item.value;
+        cell.appendChild(lbl);
+        cell.appendChild(val);
+        baseRow.appendChild(cell);
+    }
+
+    // 读保护徽章
+    const protCell = document.createElement('div');
+    protCell.className = 'chip-detail-item';
+    const protLbl = document.createElement('span');
+    protLbl.className = 'chip-detail-label';
+    protLbl.textContent = '读保护';
+    const protBadge = document.createElement('span');
+    protBadge.className = `chip-protect-badge ${isProtected ? 'is-protected' : 'is-unprotected'}`;
+    protBadge.textContent = isProtected ? '已保护' : '未保护';
+    protCell.appendChild(protLbl);
+    protCell.appendChild(protBadge);
+    baseRow.appendChild(protCell);
+
+    // UID + 一键复制
+    const uidCell = document.createElement('div');
+    uidCell.className = 'chip-detail-item chip-detail-uid';
+    const uidLbl = document.createElement('span');
+    uidLbl.className = 'chip-detail-label';
+    uidLbl.textContent = 'UID';
+    const uidVal = document.createElement('code');
+    uidVal.className = 'chip-uid-mono';
+    uidVal.textContent = uidHex;
+    uidCell.appendChild(uidLbl);
+    uidCell.appendChild(uidVal);
+
+    if (chipInfo?.uid && chipInfo.uid.length > 0) {
+        const copyUidBtn = document.createElement('button');
+        copyUidBtn.type = 'button';
+        copyUidBtn.className = 'btn-copy-inline';
+        copyUidBtn.id = 'btn-copy-uid';
+        copyUidBtn.textContent = '复制';
+        copyUidBtn.addEventListener('click', async () => {
+            try {
+                await copyTextToClipboard(uidHex);
+                copyUidBtn.textContent = '已复制';
+                setTimeout(() => {
+                    const btn = document.getElementById('btn-copy-uid');
+                    if (btn) btn.textContent = '复制';
+                }, 1500);
+            } catch (err) {
+                await showMessage('复制失败', err && err.message ? err.message : String(err));
+            }
+        });
+        uidCell.appendChild(copyUidBtn);
+    }
+    baseRow.appendChild(uidCell);
+    strip.appendChild(baseRow);
+
+    // 第二行：选项字节（Option Bytes）解析标签与可折叠位字段明细
+    const regs = Array.isArray(chipInfo?.config) ? chipInfo.config : [];
+    if (regs.length > 0) {
+        const cfgRow = document.createElement('div');
+        cfgRow.className = 'chip-config-row';
+
+        const cfgTitle = document.createElement('span');
+        cfgTitle.className = 'chip-detail-label';
+        cfgTitle.textContent = '选项字节';
+        cfgRow.appendChild(cfgTitle);
+
+        const pillsWrap = document.createElement('div');
+        pillsWrap.className = 'chip-reg-pills';
+
+        const fieldEntries = [];
+        for (const reg of regs) {
+            const pill = document.createElement('span');
+            pill.className = 'chip-reg-pill';
+
+            const nameSpan = document.createElement('span');
+            nameSpan.className = 'chip-reg-name';
+            nameSpan.textContent = reg.name;
+
+            const hexSpan = document.createElement('code');
+            hexSpan.className = 'chip-reg-hex';
+            hexSpan.textContent = formatHex32(reg.value);
+
+            pill.appendChild(nameSpan);
+            pill.appendChild(hexSpan);
+
+            if (reg.explanation) {
+                const expSpan = document.createElement('span');
+                expSpan.className = 'chip-reg-exp';
+                expSpan.textContent = reg.explanation;
+                pill.appendChild(expSpan);
+            }
+
+            if (Array.isArray(reg.fields) && reg.fields.length > 0) {
+                const fieldSummary = reg.fields.map((f) => {
+                    const valStr = f.value > 9 ? `0x${f.value.toString(16).toUpperCase()}` : String(f.value);
+                    return `${f.name}=${valStr}${f.explanation ? ` (${f.explanation})` : ''}`;
+                });
+                pill.title = fieldSummary.join(' · ');
+                fieldEntries.push({ regName: reg.name, items: fieldSummary });
+            }
+
+            pillsWrap.appendChild(pill);
+        }
+
+        cfgRow.appendChild(pillsWrap);
+
+        if (fieldEntries.length > 0) {
+            const details = document.createElement('details');
+            details.className = 'chip-fields-details';
+
+            const summary = document.createElement('summary');
+            summary.textContent = '位字段';
+            details.appendChild(summary);
+
+            const body = document.createElement('div');
+            body.className = 'chip-fields-body';
+            for (const entry of fieldEntries) {
+                const line = document.createElement('div');
+                line.className = 'chip-fields-line';
+                const regTag = document.createElement('span');
+                regTag.className = 'chip-reg-name';
+                regTag.textContent = `${entry.regName}:`;
+                const text = document.createElement('span');
+                text.className = 'chip-fields-text';
+                text.textContent = entry.items.join(' · ');
+                line.appendChild(regTag);
+                line.appendChild(text);
+                body.appendChild(line);
+            }
+            details.appendChild(body);
+            cfgRow.appendChild(details);
+        }
+
+        strip.appendChild(cfgRow);
+    }
+
+    return strip;
 }
 
 function buildStatusBar() {

@@ -471,6 +471,7 @@ body {
 
 .config-page .tab-bar,
 .flash-page .tab-bar,
+.flash-page .chip-detail-strip,
 .config-page .status-bar,
 .flash-page .status-bar {
   flex-shrink: 0;
@@ -1875,6 +1876,192 @@ body {
   background: var(--accent);
   border-radius: var(--r-pill);
   transition: width 0.2s;
+}
+
+/* 底部芯片详情与选项字节状态条 */
+.chip-detail-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-soft);
+}
+
+.chip-detail-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+
+.chip-detail-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chip-detail-uid {
+  margin-left: auto;
+}
+
+.chip-detail-label {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.chip-detail-val {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chip-uid-mono {
+  font-family: 'SF Mono', 'Consolas', 'Monaco', 'Courier New', monospace;
+  font-size: 11.5px;
+  color: var(--text-primary);
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--fill-subtle);
+  border: 1px solid var(--border);
+  letter-spacing: 0.03em;
+}
+
+.btn-copy-inline {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.btn-copy-inline:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.chip-protect-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.chip-protect-badge.is-unprotected {
+  color: var(--success);
+  background: rgba(48, 209, 88, 0.12);
+  border: 1px solid rgba(48, 209, 88, 0.35);
+}
+
+.chip-protect-badge.is-protected {
+  color: var(--danger);
+  background: rgba(255, 69, 58, 0.12);
+  border: 1px solid rgba(255, 69, 58, 0.38);
+}
+
+.chip-config-row {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.chip-reg-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip-reg-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 8px;
+  background: var(--fill-subtle);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+}
+
+.chip-reg-name {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.chip-reg-hex {
+  font-family: 'SF Mono', 'Consolas', 'Monaco', 'Courier New', monospace;
+  font-size: 11.5px;
+  color: var(--text-primary);
+}
+
+.chip-reg-exp {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.chip-fields-details {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.chip-fields-details summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 500;
+  list-style: none;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.chip-fields-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.chip-fields-details[open] {
+  flex-basis: 100%;
+  margin-left: 0;
+}
+
+.chip-fields-body {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--log-bg);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.chip-fields-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-family: 'SF Mono', 'Consolas', 'Monaco', 'Courier New', monospace;
+  font-size: 11px;
+}
+
+.chip-fields-text {
+  color: var(--text-secondary);
 }
 
 /* ============================================================
