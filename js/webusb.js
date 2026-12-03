@@ -28,14 +28,31 @@ export class WebUsbTransport {
         const usb = navigator.usb;
         if (!usb) throw new Error('此浏览器不支持 WebUSB API');
 
-        const vendorIds = options.vendorIds || WebUsbTransport.DEFAULT_VENDOR_IDS;
-        const productId = options.productId || WebUsbTransport.DEFAULT_PRODUCT_ID;
+        const vendorIds = options.vendorIds ?? WebUsbTransport.DEFAULT_VENDOR_IDS;
+        const productId = options.productId ?? WebUsbTransport.DEFAULT_PRODUCT_ID;
 
         const device = await usb.requestDevice({
             filters: vendorIds.map(vendorId => ({ vendorId, productId }))
         });
 
         return WebUsbTransport.openDevice(device, options);
+    }
+
+    /**
+     * 打开已配对授权的 USB 设备列表
+     */
+    static async openPaired(options = {}) {
+        const usb = navigator.usb;
+        if (!usb) throw new Error('此浏览器不支持 WebUSB API');
+
+        const vendorIds = options.vendorIds ?? WebUsbTransport.DEFAULT_VENDOR_IDS;
+        const productId = options.productId ?? WebUsbTransport.DEFAULT_PRODUCT_ID;
+
+        const devices = (await usb.getDevices()).filter(
+            d => vendorIds.includes(d.vendorId) && d.productId === productId
+        );
+
+        return Promise.all(devices.map(device => WebUsbTransport.openDevice(device, options)));
     }
 
     /**
@@ -55,7 +72,18 @@ export class WebUsbTransport {
             await this.device.open();
         }
         if (!this.device.configuration || this.device.configuration.configurationValue !== this.configurationValue) {
-            await this.device.selectConfiguration(this.configurationValue);
+            try {
+                await this.device.selectConfiguration(this.configurationValue);
+            } catch (error) {
+                const detail = error instanceof Error ? error.message : String(error);
+                throw Object.assign(
+                    new Error(
+                        `Failed to select USB configuration ${this.configurationValue}; is the bootloader running? ` +
+                        `(请检查 Bootloader 是否已运行及 WinUSB 驱动状态) ${detail}`
+                    ),
+                    { cause: error }
+                );
+            }
         }
         this._detectEndpoints();
         await this.device.claimInterface(this.interfaceNumber);

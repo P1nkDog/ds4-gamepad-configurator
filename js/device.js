@@ -7,7 +7,16 @@ import { readLe32 } from './protocol.js';
 
 export class ChipDatabase {
     constructor(families) {
-        this.families = families || BUILTIN_CHIPS;
+        // Note: resolved in the body (not as a default parameter) because default
+        // parameters referencing a forward-declared const get miscompiled by some
+        // minifiers (oxc/Vite 8), producing "this.families is not iterable".
+        this.families = families ?? BUILTIN_CHIPS;
+    }
+
+    static fromJson(value) {
+        if (Array.isArray(value)) return new ChipDatabase(normalizeFamilies(value));
+        const obj = value;
+        return new ChipDatabase(normalizeFamilies(obj?.families ?? obj?.chips ?? []));
     }
 
     /**
@@ -15,15 +24,17 @@ export class ChipDatabase {
      * @returns {object|undefined}
      */
     find(chipId, deviceType) {
-        for (const family of this.families) {
-            const familyDeviceTypeMatch = (family.deviceType & 0xff) === (deviceType & 0xff);
-            for (const variant of family.variants) {
-                if (!familyDeviceTypeMatch && (variant.deviceType & 0xff) !== (deviceType & 0xff)) {
-                    continue;
-                }
-                const ids = variant.altChipIds === '*' ? [] : variant.altChipIds ?? [];
-                if (variant.altChipIds === '*' || variant.chipId === chipId || ids.includes(chipId)) {
-                    return mergeFamilyChip(family, variant);
+        for (const matchFamily of [true, false]) {
+            for (const family of this.families) {
+                if (matchFamily && (family.deviceType & 0xff) !== (deviceType & 0xff)) continue;
+                for (const variant of family.variants) {
+                    if (!matchFamily && ((variant.deviceType ?? family.deviceType) & 0xff) !== (deviceType & 0xff)) {
+                        continue;
+                    }
+                    const ids = variant.altChipIds === '*' ? [] : variant.altChipIds ?? [];
+                    if (variant.altChipIds === '*' || variant.chipId === chipId || ids.includes(chipId)) {
+                        return mergeFamilyChip(family, variant);
+                    }
                 }
             }
         }
@@ -112,7 +123,54 @@ const basicConfig = [
     { offset: 8, name: 'WRP', explanation: { '0xFFFFFFFF': 'Unprotected' } },
 ];
 
-function normalizeFamilies(families) {
+function bleConfig(userReset) {
+    return [
+        { offset: 0, name: 'RESERVED', reset: 0xffffffff },
+        { offset: 4, name: 'WPROTECT', reset: 0xffffffff },
+        {
+            offset: 8,
+            name: 'USER_CFG',
+            reset: userReset,
+            enableDebug: 0x4fff0fdd,
+            fields: [
+                { name: 'CFG_RESET_EN', bitRange: [3, 3] },
+                { name: 'CFG_DEBUG_EN', bitRange: [4, 4] },
+                { name: 'CFG_BOOT_EN', bitRange: [6, 6] },
+                { name: 'CFG_ROM_READ', bitRange: [7, 7] },
+            ],
+        },
+    ];
+}
+
+const ch58Config = bleConfig(0xd50fff4f);
+const ch59Config = bleConfig(0x4fff0f4d);
+
+const ch32h417Config = [
+    {
+        offset: 0,
+        name: 'RDPR_USER',
+        reset: 0x00ff5aa5,
+        fields: [
+            { name: 'RDPR', bitRange: [7, 0], explanation: { '0xA5': 'Unprotected', '_': 'Protected' } },
+            { name: 'IWDG_SW', bitRange: [16, 16] },
+            { name: 'USBFSDLEN', bitRange: [22, 22] },
+            { name: 'USARTDLEN', bitRange: [23, 23] },
+        ],
+    },
+    {
+        offset: 4,
+        name: 'DATA',
+        reset: 0xff00ff00,
+        fields: [
+            { name: 'DATA0', bitRange: [7, 0] },
+            { name: 'DATA1', bitRange: [23, 16] },
+        ],
+    },
+    { offset: 8, name: 'WRP01', reset: 0xffffffff, explanation: { '0xFFFFFFFF': 'Unprotected', '_': 'Some 4K sections are protected' } },
+    { offset: 12, name: 'WRP23', reset: 0xffffffff, explanation: { '0xFFFFFFFF': 'Unprotected', '_': 'Some 4K sections are protected' } },
+];
+
+export function normalizeFamilies(families) {
     return families.map(f => ({
         ...f,
         deviceType: f.deviceType & 0xff,
@@ -125,7 +183,7 @@ function normalizeFamilies(families) {
     }));
 }
 
-const BUILTIN_CHIPS = normalizeFamilies([
+export const BUILTIN_CHIPS = normalizeFamilies([
     {
         name: 'CH32V20x', mcuType: 0x02, deviceType: 0x12, supportUsb: true, supportSerial: true,
         variants: [
@@ -152,13 +210,47 @@ const BUILTIN_CHIPS = normalizeFamilies([
         configRegisters: basicConfig,
     },
     {
-        name: 'CH57x/CH58x/CH59x', mcuType: 0x08, deviceType: 0x18, supportUsb: true, supportSerial: true,
+        name: 'CH57x', mcuType: 0x08, deviceType: 0x18, supportUsb: true, supportSerial: true,
         variants: [
             { name: 'CH573', chipId: 0x73, deviceType: 0x18, flashSize: 448 * 1024 },
             { name: 'CH579', chipId: 0x79, deviceType: 0x18, flashSize: 448 * 1024 },
+        ],
+        configRegisters: basicConfig,
+    },
+    {
+        name: 'CH58x', mcuType: 0x08, deviceType: 0x18, supportUsb: true, supportSerial: true,
+        variants: [
             { name: 'CH582', chipId: 0x82, deviceType: 0x18, flashSize: 448 * 1024 },
+        ],
+        configRegisters: basicConfig,
+    },
+    {
+        name: 'CH59x', mcuType: 0x08, deviceType: 0x18, supportUsb: true, supportSerial: true,
+        variants: [
             { name: 'CH592', chipId: 0x92, deviceType: 0x18, flashSize: 448 * 1024 },
         ],
         configRegisters: basicConfig,
+    },
+    {
+        name: 'CH58x', mcuType: 0x06, deviceType: 0x16, supportUsb: true, supportSerial: true,
+        variants: [
+            { name: 'CH582', chipId: 0x82, deviceType: 0x16, flashSize: 448 * 1024, eepromSize: 32 * 1024, eepromStartAddr: 448 * 1024 },
+            { name: 'CH584', chipId: 0x84, deviceType: 0x16, flashSize: 448 * 1024, eepromSize: 32 * 1024, eepromStartAddr: 448 * 1024 },
+        ],
+        configRegisters: ch58Config,
+    },
+    {
+        name: 'CH59x', mcuType: 0x12, deviceType: 0x22, supportUsb: true, supportSerial: true,
+        variants: [
+            { name: 'CH592', chipId: 0x92, deviceType: 0x22, flashSize: 448 * 1024, eepromSize: 32 * 1024 },
+        ],
+        configRegisters: ch59Config,
+    },
+    {
+        name: 'CH32H417', mcuType: 0x18, deviceType: 0x28, supportUsb: true, supportSerial: true, supportNet: false,
+        variants: [
+            { name: 'CH32H417QEU6', chipId: 0x70, deviceType: 0x28, flashSize: 960 * 1024 },
+        ],
+        configRegisters: ch32h417Config,
     },
 ]);

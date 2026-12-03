@@ -33,7 +33,7 @@ export function assertOk(response, label) {
     }
 }
 
-function delay(ms) {
+export async function delay(ms) {
     if (ms <= 0) return;
-    return new Promise(resolve => setTimeout(resolve, ms));
+    await new Promise(resolve => setTimeout(resolve, ms));
 }

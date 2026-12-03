@@ -90,7 +90,7 @@ export function commandReadConfig(mask = CFG_MASK_ALL) {
 
 /** 构建写入配置命令 */
 export function commandWriteConfig(mask, data) {
-    const len = 1 + data.length;
+    const len = 2 + data.length;
     return concatBytes(Uint8Array.from([CMD.WRITE_CONFIG, ...le16(len), mask & 0xff, 0x00]), data);
 }
 
