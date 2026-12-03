@@ -830,9 +830,26 @@ body {
   font-family: inherit;
 }
 
-.btn-disconnect:hover {
+.btn-disconnect:hover:not(:disabled) {
   background: var(--danger);
   color: #fff;
+}
+
+.btn-disconnect:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-danger-outline {
+  color: var(--danger);
+  border-color: rgba(255, 69, 58, 0.45);
+  background: rgba(255, 69, 58, 0.06);
+}
+
+.btn-danger-outline:hover:not(:disabled) {
+  color: #fff;
+  background: var(--danger);
+  border-color: var(--danger);
 }
 
 /* ============================================================
@@ -1702,6 +1719,46 @@ body {
   height: 15px;
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+/* 设备维护操作卡片 */
+.device-ops-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 18px;
+  margin-bottom: 12px;
+  box-shadow: var(--shadow-soft);
+}
+
+.device-ops-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.device-ops-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.device-ops-hint {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.device-ops-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 /* 日志区域与工具栏 */

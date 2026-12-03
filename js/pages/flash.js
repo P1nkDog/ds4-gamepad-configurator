@@ -8,7 +8,7 @@
  */
 
 import { renderTabBar, setActiveTab } from '../components/tabs.js';
-import { showMessage } from '../components/dialog.js';
+import { showConfirm, showMessage } from '../components/dialog.js';
 import { parseFirmware, readFirmwareFile } from '../format.js';
 
 const APP_VERSION = 'v0.1.0';
@@ -551,6 +551,73 @@ function getOptionChecked(id, fallback) {
 }
 
 //--------------------------------------------------------------------+
+// 设备维护操作（全片擦除等，本地/在线页签均可访问）
+//--------------------------------------------------------------------+
+function buildDeviceOpsHtml() {
+    return `
+        <div class="device-ops-card">
+            <div class="device-ops-head">
+                <span class="device-ops-title">设备维护操作</span>
+                <span class="device-ops-hint">直接作用于当前已连接芯片</span>
+            </div>
+            <div class="device-ops-actions">
+                <button type="button" class="btn btn-danger-outline" id="btn-erase-all">全片擦除</button>
+            </div>
+        </div>
+    `;
+}
+
+function bindDeviceOps() {
+    const eraseBtn = document.getElementById('btn-erase-all');
+    if (eraseBtn) eraseBtn.addEventListener('click', handleEraseAll);
+    syncBusyControls();
+}
+
+async function handleEraseAll() {
+    if (isBusy) return;
+    if (!connected || !flasher) {
+        await showMessage('提示', '请先连接设备');
+        return;
+    }
+
+    const flashSize = chipInfo?.chip?.flashSize || 0;
+    if (flashSize <= 0) {
+        await showMessage('无法执行全片擦除', '当前芯片未提供有效的 Flash 容量信息，无法执行全片擦除。');
+        return;
+    }
+
+    const confirmed = await showConfirm(
+        '确认全片擦除',
+        `将擦除整片 Code Flash（${formatBytes(flashSize)}）。\n\n警告：原有固件及保存的手柄配置、摇杆校准数据将被彻底清空且无法恢复，确认继续吗？`
+    );
+    if (!confirmed) return;
+
+    const eraseBtn = document.getElementById('btn-erase-all');
+    const statusEl = document.getElementById('flash-status');
+
+    setBusy(true);
+    try {
+        if (eraseBtn) eraseBtn.textContent = '擦除中...';
+        if (statusEl) statusEl.textContent = '状态: 全片擦除中';
+
+        lastPhase = '';
+        lastMilestone = -1;
+        const sectors = await flasher.eraseCode(flashSize, 'bytes');
+
+        if (statusEl) statusEl.textContent = '状态: 全片擦除完成';
+        appendLog(`全片擦除完成（${sectors} 个扇区，${formatBytes(flashSize)}）`);
+        await showMessage('全片擦除完成', `已擦除整片 Code Flash（${sectors} 个扇区，${formatBytes(flashSize)}），设备仍保持连接，可直接烧录新固件。`);
+    } catch (err) {
+        if (statusEl) statusEl.textContent = '状态: 擦除失败';
+        appendLog(`全片擦除失败: ${err.message || err}`, true);
+        await showMessage('全片擦除失败', err && err.message ? err.message : String(err));
+    } finally {
+        setBusy(false);
+        if (eraseBtn) eraseBtn.textContent = '全片擦除';
+    }
+}
+
+//--------------------------------------------------------------------+
 // 渲染
 //--------------------------------------------------------------------+
 function rerenderIfActive() {
@@ -710,6 +777,7 @@ function renderLocalTab(contentEl) {
             <div class="status-line" id="flash-status">状态: 就绪</div>
             <div class="progress-track"><div class="progress-bar" id="flash-progress"></div></div>
         </div>
+        ${buildDeviceOpsHtml()}
         ${buildLogSectionHtml()}
     `;
 
@@ -749,6 +817,7 @@ function renderLocalTab(contentEl) {
     }
 
     renderLocalFileCard();
+    bindDeviceOps();
     bindLogToolbar();
     renderLog();
 }
@@ -842,9 +911,11 @@ function renderOnlineTab(contentEl) {
             <div class="status-line" id="flash-status">状态: 就绪</div>
             <div class="progress-track"><div class="progress-bar" id="flash-progress"></div></div>
         </div>
+        ${buildDeviceOpsHtml()}
         ${buildLogSectionHtml()}
     `;
 
+    bindDeviceOps();
     bindLogToolbar();
     renderLog();
 
