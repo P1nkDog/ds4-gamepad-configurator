@@ -31,12 +31,123 @@ function stripInlineMarkdown(raw) {
     return String(raw)
         .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
         .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+        .replace(/<((?:https?:\/\/)[^>\s]+)>/gi, '$1')
         .replace(/`([^`]+)`/g, '$1')
         .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/__([^_]+)__/g, '$1')
         .replace(/~~([^~]+)~~/g, '$1')
         .replace(/\*([^*]+)\*/g, '$1')
         .replace(/<br\s*\/?>/gi, ' ')
         .trim();
+}
+
+/**
+ * 判断单行是否为纯链接、徽章或语言切换行（如 "English | [中文](./README.zh-CN.md)"）
+ * @param {string} line
+ * @returns {boolean}
+ */
+function isPureLinkOrSwitchLine(line) {
+    const trimmed = line.trim();
+    if (!trimmed) return true;
+    // 语言切换行特征：含 "|" 且存在 Markdown 链接
+    if (/\|/.test(trimmed) && /\[[^\]]+\]\([^)]+\)/.test(trimmed)) {
+        return true;
+    }
+    // 剥离链接、图片与常见分隔符后若无实质文字，视为纯链接/徽章行
+    const residual = trimmed
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+        .replace(/\[[^\]]+\]\([^)]*\)/g, '')
+        .replace(/<https?:\/\/[^>\s]+>/gi, '')
+        .replace(/[|·•\-_/\\\s]+/g, '');
+    return residual.length === 0;
+}
+
+/**
+ * 从 Markdown 原文中提取干净的正文开头摘录（1~3 句）
+ * @param {string} markdownText
+ * @param {number} [maxLength=130]
+ * @returns {string}
+ */
+export function extractMarkdownExcerpt(markdownText, maxLength = 130) {
+    if (typeof markdownText !== 'string' || !markdownText.trim()) {
+        return '';
+    }
+
+    const cleaned = markdownText
+        .replace(/\r\n?/g, '\n')
+        .replace(/<!--[\s\S]*?-->/g, '');
+    const lines = cleaned.split('\n');
+
+    let inCodeFence = false;
+    let fenceChar = '';
+    const paraLines = [];
+
+    for (let i = 0; i < lines.length; i++) {
+        const rawLine = lines[i];
+        const trimmed = rawLine.trim();
+
+        const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+        if (fenceMatch) {
+            if (!inCodeFence) {
+                inCodeFence = true;
+                fenceChar = fenceMatch[1][0];
+            } else if (trimmed.startsWith(fenceChar.repeat(3))) {
+                inCodeFence = false;
+                fenceChar = '';
+            }
+            if (paraLines.length > 0) break;
+            continue;
+        }
+        if (inCodeFence) continue;
+
+        if (!trimmed) {
+            if (paraLines.length > 0) break;
+            continue;
+        }
+
+        // 跳过标题、水平分隔线、表格、列表及 HTML 块行
+        if (
+            /^#{1,6}\s+/.test(trimmed) ||
+            /^(?:---+|\*\*\*+|___+)\s*$/.test(trimmed) ||
+            /^\|/.test(trimmed) ||
+            /^[-*+]\s+/.test(trimmed) ||
+            /^\d+\.\s+/.test(trimmed) ||
+            /^<(?!https?:\/\/)[a-zA-Z!/][^>]*>/.test(trimmed)
+        ) {
+            if (paraLines.length > 0) break;
+            continue;
+        }
+
+        const isQuote = /^>\s?/.test(trimmed);
+        const contentLine = isQuote ? trimmed.replace(/^>\s?/, '').trim() : trimmed;
+        if (!contentLine || isPureLinkOrSwitchLine(contentLine)) {
+            if (paraLines.length > 0) break;
+            continue;
+        }
+
+        const plain = stripInlineMarkdown(contentLine);
+        if (plain) {
+            paraLines.push(plain);
+            const joinedSoFar = paraLines.join(' ').replace(/\s+/g, ' ').trim();
+            if (joinedSoFar.length >= maxLength) {
+                break;
+            }
+        }
+    }
+
+    const fullText = paraLines.join(' ').replace(/\s+/g, ' ').trim();
+    if (!fullText) return '';
+
+    // 最多保留前 3 句
+    const sentenceMatches = fullText.match(/[^。！？.!?]+[。！？.!?]?/g);
+    let excerpt = sentenceMatches
+        ? sentenceMatches.slice(0, 3).join('').trim()
+        : fullText;
+
+    if (excerpt.length > maxLength) {
+        excerpt = `${excerpt.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`;
+    }
+    return excerpt;
 }
 
 /**
