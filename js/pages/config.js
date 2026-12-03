@@ -1072,11 +1072,62 @@ async function handleConnect() {
     }
 }
 
-async function handleDisconnect() {
+async function handleSave() {
+    const saveBtn = saveBtnRef || document.getElementById('config-btn-save');
+    if (!saveBtn || saveBtn.disabled) return;
+    saveBtn.disabled = true;
+    saveBtn.textContent = '保存中...';
+    try {
+        const savedGroups = await saveAll();
+        // 若本次保存包含回报率，提示需重启生效
+        const needReboot = savedGroups.includes(GROUP_POLLING_RATE);
+        await showMessage(
+            '保存成功',
+            '配置已写入固件 Flash。' + (needReboot
+                ? '\n\n提示：回报率需重启后生效，点击顶部「断开并重启」即可立即生效。'
+                : '')
+        );
+    } catch (err) {
+        if (err && err.message === '没有需要保存的修改') {
+            await showMessage('提示', '没有需要保存的修改。');
+        } else {
+            await showMessage('保存失败', err.message || String(err));
+        }
+    } finally {
+        saveBtn.disabled = false;
+        saveBtn.textContent = '保存';
+    }
+}
+
+async function handleDisconnectAndReboot() {
+    if (dirty.size > 0) {
+        const confirmed = await showConfirm(
+            '有未保存的修改',
+            '当前存在未保存的配置修改，直接断开并重启将会丢失这些修改。\n\n如需保留，请点击「取消」后先点击顶部「保存」；确定要放弃修改并重启设备吗？'
+        );
+        if (!confirmed) return;
+    }
+
+    const disconnectBtn = document.getElementById('config-btn-disconnect');
+    const saveBtn = saveBtnRef || document.getElementById('config-btn-save');
+    if (disconnectBtn) {
+        disconnectBtn.disabled = true;
+        disconnectBtn.textContent = '重启中...';
+    }
+    if (saveBtn) saveBtn.disabled = true;
+
     stopMacroRecording();
-    connected = false;
-    try { await serial.close(); } catch (e) {}
-    rerenderIfActive();
+    try {
+        await rebootDevice();
+    } catch (err) {
+        // 若重启指令失败，仍然提示用户并恢复按钮，不丢弃当前编辑状态
+        if (disconnectBtn) {
+            disconnectBtn.disabled = false;
+            disconnectBtn.textContent = '断开并重启';
+        }
+        if (saveBtn) saveBtn.disabled = false;
+        await showMessage('断开并重启失败', err.message || String(err));
+    }
 }
 
 function rerenderIfActive() {
@@ -1112,11 +1163,13 @@ export function renderConfigPage(container) {
         ]
         : [];
 
-    // Tab 栏右侧：已连接时放"配置切换下拉框 + 断开"，未连接时仅保留唯一的「连接」按钮
+    // Tab 栏右侧：已连接时放"配置切换下拉框 + 未保存提示 + 保存 + 断开并重启"，未连接时仅保留唯一的「连接」按钮
     //   .tab-right 是 renderTabBar() 的现成插槽，样式上不会挤压左侧 Tab 项
     const rightHtml = connected
         ? `<select class="profile-select" id="header-profile-select" title="切换配置槽位（切换后自动重读该套配置）">${profileOptionsHtml()}</select>`
-          + '<button class="btn-disconnect" id="config-btn-disconnect">断开</button>'
+          + '<span id="config-dirty-hint" style="font-size:12px;color:var(--warning);white-space:nowrap;"></span>'
+          + '<button class="btn-primary" id="config-btn-save">保存</button>'
+          + '<button class="btn-disconnect" id="config-btn-disconnect">断开并重启</button>'
         : '<button class="btn-connect" id="config-btn-connect">连接</button>';
 
     const bar = renderTabBar(tabs, currentTab, (key) => {
@@ -1139,8 +1192,13 @@ export function renderConfigPage(container) {
     const connectBtn = document.getElementById('config-btn-connect');
     if (connectBtn) connectBtn.addEventListener('click', handleConnect);
 
+    dirtyHintRef = document.getElementById('config-dirty-hint');
+    saveBtnRef = document.getElementById('config-btn-save');
+    if (saveBtnRef) saveBtnRef.addEventListener('click', handleSave);
+    updateDirtyHint();
+
     const disconnectBtn = document.getElementById('config-btn-disconnect');
-    if (disconnectBtn) disconnectBtn.addEventListener('click', handleDisconnect);
+    if (disconnectBtn) disconnectBtn.addEventListener('click', handleDisconnectAndReboot);
 
     const profileSelect = document.getElementById('header-profile-select');
     if (profileSelect) {
@@ -1164,15 +1222,24 @@ function renderContent(contentEl) {
             <div class="guide-card">
                 <h3>配置指南</h3>
                 <ol>
-                    <li>将手柄用 USB 线正常连接到电脑（无需拔插或按组合键）。</li>
-                    <li>点击右上角 <b>连接</b>，网页将自动识别手柄并切换至配置模式（首次使用按弹窗提示授权一次设备与串口，此后可一键全自动直连）。</li>
-                    <li>调参保存完毕后，点击「重启设备」即可自动回到正常游戏模式。</li>
+                    <li>使用 USB 数据线将手柄连接到电脑。</li>
+                    <li>点击右上角 <b>连接</b>，按浏览器提示完成设备授权即可进入配置界面（首次授权后，后续可一键直连）。</li>
+                    <li>修改配置后点击顶部 <b>保存</b> 写入主板，调参完成后点击 <b>断开并重启</b> 即可回到游戏模式。</li>
                 </ol>
                 <div class="guide-note">
-                    若无法自动切入配置模式（如旧版固件），可按住手柄 <b>Share</b> 键重新插线，再点击右上角「连接」。请使用 Chrome / Edge 浏览器访问。
+                    注意事项：请使用 Chrome / Edge 浏览器访问。如果连接不了，请<a href="#flash" id="guide-goto-flash" style="font-weight:600;">刷入最新固件</a>。
                 </div>
             </div>
         `;
+
+        const gotoFlash = contentEl.querySelector('#guide-goto-flash');
+        if (gotoFlash) {
+            gotoFlash.addEventListener('click', (e) => {
+                e.preventDefault();
+                const flashNavLabel = document.querySelector('#sidebar-nav label[for="nav-flash"]');
+                if (flashNavLabel) flashNavLabel.click();
+            });
+        }
         return;
     }
 
@@ -1204,6 +1271,12 @@ function renderContent(contentEl) {
     }
 }
 
+function formatFirmwareChipVersion(fw) {
+    const raw = String(fw || '').trim();
+    if (!raw || raw === '-') return '';
+    return raw.startsWith('V') ? `v${raw.slice(1)}` : raw;
+}
+
 function buildStatusBar() {
     const bar = document.createElement('div');
     bar.className = 'status-bar';
@@ -1215,13 +1288,13 @@ function buildStatusBar() {
     dot.className = `status-dot ${connected ? 'connected' : 'disconnected'}`;
 
     const text = document.createElement('span');
-    text.textContent = connected ? `${model.port} · 固件 ${model.device.fw}` : '未连接';
+    text.textContent = connected ? model.port : '未连接';
 
     info.appendChild(dot);
     info.appendChild(text);
 
     const right = document.createElement('div');
-    right.style.cssText = 'display:flex;align-items:center;gap:12px;';
+    right.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;';
 
     if (connected && model.device.variant !== '-') {
         const deviceInfo = document.createElement('span');
@@ -1230,52 +1303,20 @@ function buildStatusBar() {
         right.appendChild(deviceInfo);
     }
 
+    if (connected && model.device.fw !== '-') {
+        const fwChip = document.createElement('span');
+        fwChip.className = 'status-chip';
+        fwChip.textContent = `固件 ${formatFirmwareChipVersion(model.device.fw)}`;
+        right.appendChild(fwChip);
+    }
+
     const version = document.createElement('span');
     version.className = 'status-chip';
     version.textContent = `配置器 ${APP_VERSION}`;
     right.appendChild(version);
 
-    if (connected) {
-        const dirtyHint = document.createElement('span');
-        dirtyHint.style.cssText = 'font-size:12px;color:var(--warning);';
-        dirtyHintRef = dirtyHint;
-
-        const saveBtn = document.createElement('button');
-        saveBtn.className = 'btn-primary';
-        saveBtn.textContent = '保存';
-        saveBtnRef = saveBtn;
-        saveBtn.addEventListener('click', async () => {
-            saveBtn.disabled = true;
-            saveBtn.textContent = '保存中...';
-            try {
-                const savedGroups = await saveAll();
-                // 若本次保存包含回报率，提示需重启生效
-                const needReboot = savedGroups.includes(GROUP_POLLING_RATE);
-                await showMessage(
-                    '保存成功',
-                    '配置已写入固件 Flash。' + (needReboot
-                        ? '\n\n提示：回报率需设备重新上电后生效，可在主板页点击 [重启设备]。'
-                        : '')
-                );
-            } catch (err) {
-                if (err && err.message === '没有需要保存的修改') {
-                    await showMessage('提示', '没有需要保存的修改。');
-                } else {
-                    await showMessage('保存失败', err.message || String(err));
-                }
-            } finally {
-                saveBtn.disabled = false;
-                saveBtn.textContent = '保存';
-            }
-        });
-
-        right.appendChild(dirtyHint);
-        right.appendChild(saveBtn);
-    }
-
     bar.appendChild(info);
     bar.appendChild(right);
-    updateDirtyHint();
     return bar;
 }
 
@@ -1806,7 +1847,7 @@ function openImportModal(inspected) {
 
         await showMessage(
             '已应用',
-            '已应用勾选的配置项，请点击页面底部 [保存] 按钮写入主板 Flash。'
+            '已应用勾选的配置项，请点击页面顶部 [保存] 按钮写入主板 Flash。'
         );
     });
 
@@ -1849,7 +1890,7 @@ function buildImportExportCard() {
     const hint = document.createElement('p');
     hint.className = 'placeholder-text';
     hint.textContent = '「导出当前配置」只包含当前激活的那一套；「全板完整备份」会逐套切换读取（过程中请勿操作手柄），'
-        + '完成后自动切回原配置。导入只写入本页内存，勾选后仍需点击页面底部 [保存] 才会写入主板 Flash。';
+        + '完成后自动切回原配置。导入只写入本页内存，勾选后仍需点击页面顶部 [保存] 才会写入主板 Flash。';
     card.appendChild(hint);
 
     return card;
@@ -1957,7 +1998,7 @@ function buildProfileCard() {
 
     const nameHint = document.createElement('p');
     nameHint.className = 'placeholder-text';
-    nameHint.textContent = '名称按 UTF-8 字节定长存储（最多 31 字节 + 结尾 0），修改后点击底边栏 [保存] 写入当前配置；'
+    nameHint.textContent = '名称按 UTF-8 字节定长存储（最多 31 字节 + 结尾 0），修改后点击顶部 [保存] 写入当前配置；'
         + '顶部下拉框与槽位卡片会立即同步显示。';
     card.appendChild(nameHint);
 
@@ -2090,10 +2131,10 @@ function renderBoardTab(contentEl) {
     rateRow.appendChild(rateInput);
     rateCard.appendChild(rateRow);
 
-    // 提示：修改回报率后由底边栏 [保存] 写入，重启后生效
+    // 提示：修改回报率后由顶部 [保存] 写入，重启后生效
     const rateHint = document.createElement('p');
     rateHint.className = 'placeholder-text';
-    rateHint.textContent = '修改回报率后，点击底边栏 [保存] 写入固件；写入后需设备重新上电（重启）后生效。';
+    rateHint.textContent = '修改回报率后，点击顶部 [保存] 写入固件；写入后点击顶部「断开并重启」即可生效。';
     rateCard.appendChild(rateHint);
 
     // 设备信息
