@@ -802,10 +802,21 @@ async function switchProfile(targetIdx) {
 }
 
 //--------------------------------------------------------------------+
-// 连接 / 断开 / 免拔插一键切入 CDC
+// 连接 / 断开 / 单按钮智能连接（已授权直连 → WebHID 切模式 → 监控新串口 → 首次授权兜底）
 //--------------------------------------------------------------------+
 const CDC_USB_VID = 0x0331;
 const CDC_USB_PID = 0x0001;
+const CDC_PORT_WAIT_TIMEOUT_MS = 4000;
+const CDC_PORT_POLL_INTERVAL_MS = 250;
+
+function isCdcGamepadPort(port) {
+    try {
+        const info = port && port.getInfo ? port.getInfo() : null;
+        return !!(info && info.usbVendorId === CDC_USB_VID && info.usbProductId === CDC_USB_PID);
+    } catch (e) {
+        return false;
+    }
+}
 
 function formatSerialPortLabel(port) {
     try {
@@ -855,84 +866,207 @@ async function finishSerialHandshake() {
     return true;
 }
 
-async function handleConnect() {
-    const btn = document.getElementById('config-btn-connect');
-    const switchBtn = document.getElementById('config-btn-switch-cdc');
+async function tryConnectAuthorizedPort(port) {
+    if (!port) return false;
     try {
-        if (btn) { btn.disabled = true; btn.textContent = '连接中...'; }
-        if (switchBtn) switchBtn.disabled = true;
+        await openAuthorizedSerialPort(port, 115200);
+        const ok = await finishSerialHandshake();
+        if (ok) return true;
+    } catch (e) {
+        // 打开失败或端口被占用，清理后交由后续阶段处理
+    }
+    connected = false;
+    try { await serial.close(); } catch (_) {}
+    return false;
+}
 
+/**
+ * 阶段 1：优先复用已授权且可用的 CDC 串口（匹配 VID/PID 的端口优先）
+ */
+async function tryConnectExistingAuthorizedPorts() {
+    if (!('serial' in navigator)) return false;
+    let ports = [];
+    try {
+        ports = await navigator.serial.getPorts();
+    } catch (e) {
+        return false;
+    }
+    if (!ports.length) return false;
+
+    const ordered = [
+        ...ports.filter(isCdcGamepadPort),
+        ...ports.filter((p) => !isCdcGamepadPort(p)),
+    ];
+
+    for (const port of ordered) {
+        if (await tryConnectAuthorizedPort(port)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * 阶段 3：监听 navigator.serial connect 事件并配合轮询，等待切模式后新出现的虚拟串口
+ */
+function waitForNewCdcSerialPort(existingPorts, timeoutMs = CDC_PORT_WAIT_TIMEOUT_MS) {
+    if (!('serial' in navigator)) return Promise.resolve(null);
+
+    return new Promise((resolve) => {
+        let settled = false;
+        let pollTimer = null;
+        let timeoutTimer = null;
+
+        const finish = (port) => {
+            if (settled) return;
+            settled = true;
+            if (pollTimer !== null) clearInterval(pollTimer);
+            if (timeoutTimer !== null) clearTimeout(timeoutTimer);
+            navigator.serial.removeEventListener('connect', onSerialConnect);
+            resolve(port || null);
+        };
+
+        const pickCandidate = (ports) => {
+            const added = ports.filter((p) => !existingPorts.has(p));
+            const addedCdc = added.find(isCdcGamepadPort);
+            if (addedCdc) return addedCdc;
+            if (added.length > 0) return added[0];
+            return null;
+        };
+
+        const onSerialConnect = (ev) => {
+            const port = ev && ev.target ? ev.target : null;
+            if (port && (isCdcGamepadPort(port) || !existingPorts.has(port))) {
+                finish(port);
+            }
+        };
+
+        navigator.serial.addEventListener('connect', onSerialConnect);
+
+        pollTimer = setInterval(async () => {
+            if (settled) return;
+            try {
+                const ports = await navigator.serial.getPorts();
+                const candidate = pickCandidate(ports);
+                if (candidate) {
+                    finish(candidate);
+                }
+            } catch (e) {}
+        }, CDC_PORT_POLL_INTERVAL_MS);
+
+        timeoutTimer = setTimeout(() => finish(null), timeoutMs);
+    });
+}
+
+async function connectViaManualPortRequest(setBtnText) {
+    setBtnText('连接中...');
+    try {
         await serial.open(115200);
         const ok = await finishSerialHandshake();
         if (!ok) {
             await showMessage(
                 '通信失败',
-                '连接成功但设备无响应。\n\n请确认设备已进入配置（CDC）模式：可点击「切入配置模式 (免拔插)」，或按住手柄 Share 按键再插线（或按 RST）后再连接。'
+                '连接成功但设备无响应。\n\n请确认手柄已进入配置（CDC）模式后重试（若无法自动切换，可按住 Share 键重新插线后再连接）。'
             );
-            rerenderIfActive();
-            return;
         }
     } catch (err) {
         if (err && err.name === 'NotFoundError') {
-            // 用户取消选择串口
+            // 用户取消选择串口，静默返回
             return;
         }
         connected = false;
         try { await serial.close(); } catch (e) {}
         await showMessage('连接失败', err.message || String(err));
-    } finally {
-        rerenderIfActive();
     }
 }
 
-async function handleSwitchToCdc() {
+async function handleConnect() {
     const btn = document.getElementById('config-btn-connect');
-    const switchBtn = document.getElementById('config-btn-switch-cdc');
+    const setBtnText = (text) => {
+        if (btn) btn.textContent = text;
+    };
+
     try {
-        if (btn) btn.disabled = true;
-        if (switchBtn) { switchBtn.disabled = true; switchBtn.textContent = '切换中...'; }
-
-        await switchGamepadToCdc();
-
-        // 等待 CH32V307 软重启并重新枚举为 CDC（VID 0x0331 / PID 0x0001）
-        await new Promise(resolve => setTimeout(resolve, 1800));
-
-        // 若用户此前已授权过 CDC 串口，自动免弹窗重连
-        let cdcPort = null;
-        if ('serial' in navigator) {
-            try {
-                const ports = await navigator.serial.getPorts();
-                cdcPort = ports.find((p) => {
-                    const info = p.getInfo ? p.getInfo() : null;
-                    return info && info.usbVendorId === CDC_USB_VID && info.usbProductId === CDC_USB_PID;
-                }) || null;
-            } catch (e) {
-                cdcPort = null;
-            }
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = '连接中...';
         }
 
-        if (cdcPort) {
-            if (switchBtn) switchBtn.textContent = '自动连接中...';
-            try {
-                await openAuthorizedSerialPort(cdcPort, 115200);
-                const ok = await finishSerialHandshake();
-                if (ok) return;
-            } catch (e) {
-                connected = false;
-                try { await serial.close(); } catch (_) {}
-            }
+        if (!('serial' in navigator)) {
+            throw new Error('此浏览器不支持 Web Serial API，请使用 Chrome 或 Edge 浏览器');
         }
 
-        await showMessage(
-            '已切入配置模式',
-            '手柄已切入配置模式，请点击右上角「连接」选择对应串口（下次起将自动重连）。'
-        );
-    } catch (err) {
-        if (err && err.name === 'NotFoundError') {
-            // 用户取消选择手柄
+        // 阶段 1：优先尝试直连已授权且可用的 CDC 串口（已处于配置模式时免切模式、免弹窗）
+        if (await tryConnectExistingAuthorizedPorts()) {
             return;
         }
-        await showMessage('切换失败', err.message || String(err));
+
+        // 阶段 2：无可用已授权串口时，若支持 WebHID 则自动发 Feature 0xF0 切入配置模式
+        if ('hid' in navigator) {
+            let existingPorts = new Set();
+            try {
+                existingPorts = new Set(await navigator.serial.getPorts());
+            } catch (e) {}
+
+            setBtnText('切换配置模式...');
+            let switched = false;
+            try {
+                await switchGamepadToCdc();
+                switched = true;
+            } catch (err) {
+                if (err && err.name === 'NotFoundError') {
+                    // 用户取消选择手柄，静默恢复按钮
+                    return;
+                }
+                const fallback = await showConfirm(
+                    '自动切换未成功',
+                    `无法自动切入配置模式（${err.message || String(err)}）。\n\n如果手柄已通过按住 Share 键插线进入配置模式，可点击「确定」手动选择串行端口连接。`
+                );
+                if (fallback) {
+                    await connectViaManualPortRequest(setBtnText);
+                }
+                return;
+            }
+
+            // 阶段 3：自动监控新出现的虚拟串口并直连（超时 4000ms）
+            if (switched) {
+                setBtnText('等待串口...');
+                const newPort = await waitForNewCdcSerialPort(existingPorts, CDC_PORT_WAIT_TIMEOUT_MS);
+                if (newPort) {
+                    setBtnText('自动连接中...');
+                    if (await tryConnectAuthorizedPort(newPort)) {
+                        return;
+                    }
+                }
+
+                // 阶段 4：超时仍无已授权串口（典型为首次使用），弹窗重建 User Gesture 引导授权串口
+                const confirmed = await showConfirm(
+                    '授权配置串口',
+                    '手柄已切换至配置模式。首次使用需要授予浏览器访问虚拟串口的权限，点击「确定」后在弹窗中选择对应的串行端口即可连接（授权一次后，今后将全自动连接）。'
+                );
+                if (!confirmed) {
+                    return;
+                }
+                await connectViaManualPortRequest(setBtnText);
+                return;
+            }
+        }
+
+        // 浏览器不支持 WebHID 时的手动兜底
+        const fallback = await showConfirm(
+            '手动选择配置串口',
+            '当前浏览器不支持 WebHID 自动切入配置模式。\n\n请先按住手柄 Share 键重新插线进入配置模式，然后点击「确定」选择串行端口连接。'
+        );
+        if (fallback) {
+            await connectViaManualPortRequest(setBtnText);
+        }
+    } catch (err) {
+        if (err && err.name === 'NotFoundError') {
+            return;
+        }
+        connected = false;
+        try { await serial.close(); } catch (e) {}
+        await showMessage('连接失败', err.message || String(err));
     } finally {
         rerenderIfActive();
     }
@@ -978,15 +1112,12 @@ export function renderConfigPage(container) {
         ]
         : [];
 
-    // Tab 栏右侧：已连接时放"配置切换下拉框 + 断开"，未连接时放"切入配置模式 (免拔插) + 连接"
+    // Tab 栏右侧：已连接时放"配置切换下拉框 + 断开"，未连接时仅保留唯一的「连接」按钮
     //   .tab-right 是 renderTabBar() 的现成插槽，样式上不会挤压左侧 Tab 项
     const rightHtml = connected
         ? `<select class="profile-select" id="header-profile-select" title="切换配置槽位（切换后自动重读该套配置）">${profileOptionsHtml()}</select>`
           + '<button class="btn-disconnect" id="config-btn-disconnect">断开</button>'
-        : '<div class="connect-actions">'
-          + '<button class="btn-connect-secondary" id="config-btn-switch-cdc">切入配置模式 (免拔插)</button>'
-          + '<button class="btn-connect" id="config-btn-connect">连接</button>'
-          + '</div>';
+        : '<button class="btn-connect" id="config-btn-connect">连接</button>';
 
     const bar = renderTabBar(tabs, currentTab, (key) => {
         currentTab = key;
@@ -1007,9 +1138,6 @@ export function renderConfigPage(container) {
     // 事件绑定
     const connectBtn = document.getElementById('config-btn-connect');
     if (connectBtn) connectBtn.addEventListener('click', handleConnect);
-
-    const switchCdcBtn = document.getElementById('config-btn-switch-cdc');
-    if (switchCdcBtn) switchCdcBtn.addEventListener('click', handleSwitchToCdc);
 
     const disconnectBtn = document.getElementById('config-btn-disconnect');
     if (disconnectBtn) disconnectBtn.addEventListener('click', handleDisconnect);
@@ -2000,7 +2128,7 @@ function renderBoardTab(contentEl) {
         rebootBtn.textContent = '重启中...';
         try {
             await rebootDevice();
-            await showMessage('已重启', '设备已重启并回到游戏模式。如需再次配置，等待约 2 秒后直接点击右上角「切入配置模式 (免拔插)」即可（或按住 Share 重插）。');
+            await showMessage('已重启', '设备已重启并回到游戏模式。如需再次配置，等待约 2 秒后直接点击右上角「连接」即可。');
         } catch (err) {
             await showMessage('重启失败', err.message || String(err));
         } finally {
