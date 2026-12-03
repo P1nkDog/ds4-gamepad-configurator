@@ -51,8 +51,75 @@ function appendLog(message, isError = false) {
     renderLog();
 }
 
+async function copyTextToClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        return;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    if (!ok) throw new Error('浏览器不支持自动复制');
+}
+
+function buildLogSectionHtml() {
+    return `
+        <div class="log-panel">
+            <div class="log-toolbar">
+                <span class="log-toolbar-title">运行日志 <span class="log-count" id="flash-log-count">${logLines.length} 条</span></span>
+                <div class="log-toolbar-actions">
+                    <button type="button" class="btn-ghost btn-log-tool" id="btn-log-copy">复制日志</button>
+                    <button type="button" class="btn-ghost btn-log-tool" id="btn-log-clear">清空日志</button>
+                </div>
+            </div>
+            <div class="log-area" id="flash-log"></div>
+        </div>
+    `;
+}
+
+function bindLogToolbar() {
+    const copyBtn = document.getElementById('btn-log-copy');
+    if (copyBtn) {
+        copyBtn.addEventListener('click', async () => {
+            if (!logLines.length) return;
+            const text = logLines.map((line) => `[${line.time}] ${line.message}`).join('\n');
+            try {
+                await copyTextToClipboard(text);
+                copyBtn.textContent = '已复制';
+                setTimeout(() => {
+                    const btn = document.getElementById('btn-log-copy');
+                    if (btn) btn.textContent = '复制日志';
+                }, 1500);
+            } catch (err) {
+                await showMessage('复制失败', err && err.message ? err.message : String(err));
+            }
+        });
+    }
+
+    const clearBtn = document.getElementById('btn-log-clear');
+    if (clearBtn) {
+        clearBtn.addEventListener('click', () => {
+            logLines.length = 0;
+            renderLog();
+        });
+    }
+}
+
 function renderLog() {
     const area = document.getElementById('flash-log');
+    const countEl = document.getElementById('flash-log-count');
+    const copyBtn = document.getElementById('btn-log-copy');
+    const clearBtn = document.getElementById('btn-log-clear');
+
+    if (countEl) countEl.textContent = `${logLines.length} 条`;
+    if (copyBtn) copyBtn.disabled = logLines.length === 0;
+    if (clearBtn) clearBtn.disabled = logLines.length === 0;
+
     if (!area) return;
     area.innerHTML = '';
     for (const line of logLines) {
@@ -494,7 +561,7 @@ function renderLocalTab(contentEl) {
             <div class="status-line" id="flash-status">状态: 就绪</div>
             <div class="progress-track"><div class="progress-bar" id="flash-progress"></div></div>
         </div>
-        <div class="log-area" id="flash-log"></div>
+        ${buildLogSectionHtml()}
     `;
 
     const fileInput = document.getElementById('firmware-file');
@@ -533,6 +600,7 @@ function renderLocalTab(contentEl) {
     }
 
     renderLocalFileCard();
+    bindLogToolbar();
     renderLog();
 }
 
@@ -625,9 +693,10 @@ function renderOnlineTab(contentEl) {
             <div class="status-line" id="flash-status">状态: 就绪</div>
             <div class="progress-track"><div class="progress-bar" id="flash-progress"></div></div>
         </div>
-        <div class="log-area" id="flash-log"></div>
+        ${buildLogSectionHtml()}
     `;
 
+    bindLogToolbar();
     renderLog();
 
     const refreshBtn = document.getElementById('btn-gh-refresh');

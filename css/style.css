@@ -1704,7 +1704,56 @@ body {
   cursor: pointer;
 }
 
-/* 日志区域 */
+/* 日志区域与工具栏 */
+.log-panel {
+  margin-top: 12px;
+}
+
+.log-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  padding: 0 2px;
+}
+
+.log-toolbar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.log-count {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  background: var(--fill-subtle);
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+
+.log-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-log-tool {
+  padding: 3px 10px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.btn-log-tool:hover:not(:disabled) {
+  color: var(--accent);
+}
+
 .log-area {
   background: var(--log-bg);
   border: 1px solid var(--border);
@@ -1716,6 +1765,10 @@ body {
   font-size: 11.5px;
   line-height: 1.75;
   margin-top: 12px;
+}
+
+.log-panel .log-area {
+  margin-top: 0;
 }
 
 .log-area .log-entry {
