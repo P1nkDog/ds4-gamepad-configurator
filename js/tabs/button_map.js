@@ -12,6 +12,8 @@
  * 一个物理键的映射是**位掩码**：0 = 禁用，单个位 = 单功能，多个位 = 同时触发多个功能。
  */
 
+import { t } from '../i18n/index.js';
+
 // DS4 逻辑功能上限（与固件 DS4_BTN_MAX 一致）
 export const DS4_BTN_MAX = 18;
 // 合法位掩码：bit1 ~ bit18（bit0 是 DS4_BTN_NONE 的编号，不是功能位）
@@ -25,12 +27,12 @@ export const DS4_LOGICAL_MASK_ALL = 0x0007FFFE;
 export const ds4BtnBit = (btn) => (1 << btn) >>> 0;
 
 // 物理按键表：数组下标 == 固件物理位号（0 ~ 25）
-//   name 给用户看的物理按键名，pin 为 v0.2.0 实测引脚（见固件 README.zh-CN.md）
+//   name 通过 getter 实时读取当前语言词典，pin 为 v0.2.0 实测引脚
 export const PHYSICAL_BUTTONS = [
-    { bit: 0,  name: '十字键上 (UP)',      pin: 'PE9'  },
-    { bit: 1,  name: '十字键右 (RIGHT)',   pin: 'PE8'  },
-    { bit: 2,  name: '十字键下 (DOWN)',    pin: 'PE11' },
-    { bit: 3,  name: '十字键左 (LEFT)',    pin: 'PE10' },
+    { bit: 0,  get name() { return t('buttons.physUp'); },       pin: 'PE9'  },
+    { bit: 1,  get name() { return t('buttons.physRight'); },    pin: 'PE8'  },
+    { bit: 2,  get name() { return t('buttons.physDown'); },     pin: 'PE11' },
+    { bit: 3,  get name() { return t('buttons.physLeft'); },     pin: 'PE10' },
     { bit: 4,  name: 'X / □ (Square)',     pin: 'PB11' },
     { bit: 5,  name: 'A / × (Cross)',      pin: 'PE13' },
     { bit: 6,  name: 'B / ○ (Circle)',     pin: 'PE14' },
@@ -39,29 +41,29 @@ export const PHYSICAL_BUTTONS = [
     { bit: 9,  name: 'R1',                 pin: 'PB10' },
     { bit: 10, name: 'L2',                 pin: 'PB0'  },
     { bit: 11, name: 'R2',                 pin: 'PB1'  },
-    { bit: 12, name: 'L3（左摇杆按下）',    pin: 'PA7'  },
-    { bit: 13, name: 'R3（右摇杆按下）',    pin: 'PE1'  },
+    { bit: 12, get name() { return t('buttons.physL3'); },       pin: 'PA7'  },
+    { bit: 13, get name() { return t('buttons.physR3'); },       pin: 'PE1'  },
     { bit: 14, name: 'PS',                 pin: 'PE12' },
     { bit: 15, name: 'Share (SELECT)',     pin: 'PB12' },
     { bit: 16, name: 'Options (START)',    pin: 'PB14' },
-    { bit: 17, name: 'Touchpad（按下）',    pin: 'PB13' },
-    { bit: 18, name: '扩展键 BTN1',         pin: 'PD1'  },
-    { bit: 19, name: '扩展键 BTN2',         pin: 'PD2'  },
-    { bit: 20, name: '扩展键 BTN3',         pin: 'PD3'  },
-    { bit: 21, name: '扩展键 BTN4',         pin: 'PD4'  },
-    { bit: 22, name: '扩展键 BTN5',         pin: 'PD5'  },
-    { bit: 23, name: '扩展键 BTN6',         pin: 'PD6'  },
-    { bit: 24, name: '扩展键 BTN7',         pin: 'PD7'  },
-    { bit: 25, name: '扩展键 BTN8',         pin: 'PB3'  },
+    { bit: 17, get name() { return t('buttons.physTouchpad'); }, pin: 'PB13' },
+    { bit: 18, get name() { return t('buttons.physExt', { n: 1 }); }, pin: 'PD1'  },
+    { bit: 19, get name() { return t('buttons.physExt', { n: 2 }); }, pin: 'PD2'  },
+    { bit: 20, get name() { return t('buttons.physExt', { n: 3 }); }, pin: 'PD3'  },
+    { bit: 21, get name() { return t('buttons.physExt', { n: 4 }); }, pin: 'PD4'  },
+    { bit: 22, get name() { return t('buttons.physExt', { n: 5 }); }, pin: 'PD5'  },
+    { bit: 23, get name() { return t('buttons.physExt', { n: 6 }); }, pin: 'PD6'  },
+    { bit: 24, get name() { return t('buttons.physExt', { n: 7 }); }, pin: 'PD7'  },
+    { bit: 25, get name() { return t('buttons.physExt', { n: 8 }); }, pin: 'PB3'  },
 ];
 
 // 18 个可触发的 DS4 逻辑功能（bit 1 ~ 18，不含 0=禁用）
-//   short 用于组合摘要（如 "L1 + R1"），label 用于悬停提示
+//   short 用于组合摘要（如 "L1 + R1"），label 通过 getter 实时读取当前语言
 export const DS4_LOGICAL_BUTTONS = [
-    { bit: 1,  short: '↑',        label: '方向上 (UP)' },
-    { bit: 2,  short: '→',        label: '方向右 (RIGHT)' },
-    { bit: 3,  short: '↓',        label: '方向下 (DOWN)' },
-    { bit: 4,  short: '←',        label: '方向左 (LEFT)' },
+    { bit: 1,  short: '↑',        get label() { return t('buttons.logUp'); } },
+    { bit: 2,  short: '→',        get label() { return t('buttons.logRight'); } },
+    { bit: 3,  short: '↓',        get label() { return t('buttons.logDown'); } },
+    { bit: 4,  short: '←',        get label() { return t('buttons.logLeft'); } },
     { bit: 5,  short: '× (A)',    label: '× Cross (A)' },
     { bit: 6,  short: '○ (B)',    label: '○ Circle (B)' },
     { bit: 7,  short: '△ (Y)',    label: '△ Triangle (Y)' },
@@ -70,12 +72,12 @@ export const DS4_LOGICAL_BUTTONS = [
     { bit: 10, short: 'R1',       label: 'R1' },
     { bit: 11, short: 'L2',       label: 'L2' },
     { bit: 12, short: 'R2',       label: 'R2' },
-    { bit: 13, short: 'L3',       label: 'L3 (左摇杆按下)' },
-    { bit: 14, short: 'R3',       label: 'R3 (右摇杆按下)' },
-    { bit: 15, short: 'PS',       label: 'PS 键' },
+    { bit: 13, short: 'L3',       get label() { return t('buttons.logL3'); } },
+    { bit: 14, short: 'R3',       get label() { return t('buttons.logR3'); } },
+    { bit: 15, short: 'PS',       get label() { return t('buttons.logPs'); } },
     { bit: 16, short: 'Share',    label: 'Share (SELECT)' },
     { bit: 17, short: 'Options',  label: 'Options (START)' },
-    { bit: 18, short: 'Touchpad', label: 'Touchpad (触摸板按下)' },
+    { bit: 18, short: 'Touchpad', get label() { return t('buttons.logTouchpad'); } },
 ];
 
 // 出厂默认位掩码表（26 个 uint32，与固件 buttonMapDefault 逐项一致）
@@ -93,11 +95,11 @@ export const DEFAULT_BUTTON_MASKS = [
  */
 export function formatButtonMask(mask) {
     const m = (Number(mask) & DS4_LOGICAL_MASK_ALL) >>> 0;
-    if (m === 0) return '无（禁用）';
+    if (m === 0) return t('buttons.noneDisabled');
 
     const parts = [];
     for (const item of DS4_LOGICAL_BUTTONS) {
         if ((m & ds4BtnBit(item.bit)) !== 0) parts.push(item.short);
     }
-    return parts.length ? parts.join(' + ') : '无（禁用）';
+    return parts.length ? parts.join(' + ') : t('buttons.noneDisabled');
 }

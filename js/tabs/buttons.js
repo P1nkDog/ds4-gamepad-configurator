@@ -9,6 +9,7 @@
  * 两块分别 markDirty(4) / markDirty(2)，互不覆盖。
  */
 
+import { t } from '../i18n/index.js';
 import {
     PHYSICAL_BUTTONS,
     DS4_LOGICAL_BUTTONS,
@@ -36,25 +37,26 @@ const DEBOUNCE_DEFAULT_MS = 4;
 
 // 弹窗内按逻辑分组展示 18 个功能位（bit 序号与固件 Ds4LogicalButton 一致）
 const PICKER_GROUPS = [
-    { title: '方向键', bits: [1, 2, 3, 4] },
-    { title: '动作键', bits: [5, 6, 7, 8] },
-    { title: '肩键与扳机', bits: [9, 10, 11, 12] },
-    { title: '摇杆与系统键', bits: [13, 14, 15, 16, 17, 18] },
+    { get title() { return t('buttons.groupDpad'); }, bits: [1, 2, 3, 4] },
+    { get title() { return t('buttons.groupFace'); }, bits: [5, 6, 7, 8] },
+    { get title() { return t('buttons.groupShoulder'); }, bits: [9, 10, 11, 12] },
+    { get title() { return t('buttons.groupSystem'); }, bits: [13, 14, 15, 16, 17, 18] },
 ];
 
-/**
- * 26 路物理键的极简显示名（下标即物理位号）。
- * 表里只放最短的辨识符号，完整名称（如「X / □ (Square)」）留在单元格 title 里，
- * 避免中文长名把双列布局撑开。
- */
-const PHYS_SHORT_NAMES = [
-    '十字键上', '十字键右', '十字键下', '十字键左',
-    '□', '×', '○', '△',
-    'L1', 'R1', 'L2', 'R2',
-    'L3', 'R3',
-    'PS', 'Share', 'Options', 'Touchpad',
-    'BTN1', 'BTN2', 'BTN3', 'BTN4', 'BTN5', 'BTN6', 'BTN7', 'BTN8',
-];
+function getPhysShortName(bit) {
+    if (bit === 0) return t('buttons.dpadShortUp');
+    if (bit === 1) return t('buttons.dpadShortRight');
+    if (bit === 2) return t('buttons.dpadShortDown');
+    if (bit === 3) return t('buttons.dpadShortLeft');
+    const rest = [
+        '□', '×', '○', '△',
+        'L1', 'R1', 'L2', 'R2',
+        'L3', 'R3',
+        'PS', 'Share', 'Options', 'Touchpad',
+        'BTN1', 'BTN2', 'BTN3', 'BTN4', 'BTN5', 'BTN6', 'BTN7', 'BTN8',
+    ];
+    return rest[bit - 4] || '';
+}
 
 // 遮罩与弹窗卡片样式统一交给全局 CSS 的 .combo-picker-overlay / .combo-picker-card
 // （磨砂遮罩、圆角、微阴影随主题走；层级 z-index:900 高于 .dialog-overlay(100) 与 .boot-error(300)）
@@ -71,11 +73,7 @@ export function renderButtonsTab(container, model, ctx) {
     // 顶部提示
     const banner = document.createElement('div');
     banner.className = 'notice-banner';
-    banner.innerHTML = '支持 <b>26 路物理按键</b>（含 BTN1 ~ BTN8 扩展键）动态重映射：'
-        + '点击表格右侧的<b>映射图标</b>弹出多选面板，可勾选 <b>1 个或多个</b> DS4 逻辑功能——'
-        + '勾多个即"按一下同时触发多个键"（组合键），全部取消即为<b>禁用</b>。'
-        + '修改后请点击底边栏 <b>[保存]</b> 写入固件。'
-        + '注意：上电按住 <b>Share</b> 进入配置模式走的是物理电平，<b>不受映射影响</b>。';
+    banner.innerHTML = t('buttons.bannerHtml');
     container.appendChild(banner);
 
     // 按键消抖时间设置（组 2）
@@ -109,7 +107,7 @@ function renderMapIcons(el, mask) {
     if (count === 0) {
         const empty = document.createElement('span');
         empty.className = 'ds-btn-empty';
-        empty.textContent = '无（禁用）';
+        empty.textContent = t('buttons.noneDisabled');
         el.appendChild(empty);
     }
 }
@@ -132,21 +130,19 @@ function renderMappingCard(model, ctx) {
     head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;';
 
     const title = document.createElement('h3');
-    title.textContent = '按键映射（26 路 · 点击编辑）';
+    title.textContent = t('buttons.cardTitle');
     title.style.cssText = 'margin:0;';
     head.appendChild(title);
 
     const resetBtn = document.createElement('button');
     resetBtn.className = 'btn';
-    resetBtn.textContent = '恢复默认映射';
+    resetBtn.textContent = t('buttons.resetDefaults');
     head.appendChild(resetBtn);
     card.appendChild(head);
 
     const hint = document.createElement('p');
     hint.className = 'placeholder-text';
-    hint.textContent = '点击右侧映射图标弹出多选面板，支持单键触发单个或多个 DS4 按键同时按下（组合键），'
-        + '全部取消即为「无（禁用）」。图标旁的粉色圆点表示该行已被自定义（与出厂默认不同）。'
-        + '修改后请点击底边栏 [保存] 写入固件（写的是组 4 的 104 字节位掩码）。';
+    hint.textContent = t('buttons.hintText');
     card.appendChild(hint);
 
     const table = document.createElement('table');
@@ -155,8 +151,8 @@ function renderMappingCard(model, ctx) {
     const thead = document.createElement('thead');
     thead.innerHTML = `
         <tr>
-            <th>物理按键 / 引脚</th>
-            <th>映射功能</th>
+            <th>${t('buttons.colPhysical')}</th>
+            <th>${t('buttons.colMapped')}</th>
         </tr>
     `;
     table.appendChild(thead);
@@ -188,7 +184,7 @@ function renderMappingCard(model, ctx) {
 
         const nameEl = document.createElement('span');
         nameEl.className = 'ds-phys-name';
-        nameEl.textContent = PHYS_SHORT_NAMES[item.bit] || item.name;
+        nameEl.textContent = getPhysShortName(item.bit) || item.name;
 
         const pinEl = document.createElement('span');
         pinEl.className = 'ds-phys-meta';
@@ -208,14 +204,14 @@ function renderMappingCard(model, ctx) {
         trigger.type = 'button';
         trigger.className = 'ds-map-trigger';
         trigger.dataset.index = String(index);
-        trigger.setAttribute('aria-label', `编辑映射：${item.name}`);
+        trigger.setAttribute('aria-label', t('buttons.editAria', { name: item.name }));
 
         const triggerLabel = document.createElement('span');
         triggerLabel.className = 'ds-btn-tags';
 
         const customDot = document.createElement('span');
         customDot.className = 'ds-custom-dot';
-        customDot.title = '已自定义（与出厂默认不同）';
+        customDot.title = t('buttons.customizedTitle');
 
         trigger.appendChild(triggerLabel);
         trigger.appendChild(customDot);
@@ -232,7 +228,7 @@ function renderMappingCard(model, ctx) {
             renderMapIcons(triggerLabel, m);
 
             trigger.dataset.mask = String(m);
-            trigger.title = `点击编辑：${formatButtonMask(m)}`;
+            trigger.title = t('buttons.clickEditTitle', { desc: formatButtonMask(m) });
             trigger.classList.toggle('is-custom', custom);
             trigger.classList.toggle('is-disabled', m === 0);
         }
@@ -290,7 +286,7 @@ function openComboPickerModal(index, model, markDirty, onApply) {
 
     const title = document.createElement('h3');
     title.className = 'combo-picker-title';
-    title.textContent = `配置按键映射 · ${phys.name}`;
+    title.textContent = t('buttons.modalTitle', { name: phys.name });
     titleRow.appendChild(title);
 
     const sub = document.createElement('span');
@@ -304,7 +300,7 @@ function openComboPickerModal(index, model, markDirty, onApply) {
     closeBtn.type = 'button';
     closeBtn.className = 'combo-picker-close';
     closeBtn.textContent = '×';
-    closeBtn.title = '关闭（Esc）';
+    closeBtn.title = t('buttons.closeEsc');
 
     head.appendChild(titleBox);
     head.appendChild(closeBtn);
@@ -316,7 +312,7 @@ function openComboPickerModal(index, model, markDirty, onApply) {
 
     const previewLabel = document.createElement('span');
     previewLabel.className = 'combo-picker-preview-label';
-    previewLabel.textContent = '当前触发：';
+    previewLabel.textContent = t('buttons.currentOutput');
 
     const previewValue = document.createElement('span');
     previewValue.className = 'ds-btn-tags combo-picker-preview-value';
@@ -373,7 +369,7 @@ function openComboPickerModal(index, model, markDirty, onApply) {
     const clearBtn = document.createElement('button');
     clearBtn.type = 'button';
     clearBtn.className = 'btn';
-    clearBtn.textContent = '清空（禁用）';
+    clearBtn.textContent = t('buttons.clearDisabled');
     clearBtn.addEventListener('click', () => {
         model.buttonMap[index] = 0;
         refresh();
@@ -383,7 +379,7 @@ function openComboPickerModal(index, model, markDirty, onApply) {
     const resetOneBtn = document.createElement('button');
     resetOneBtn.type = 'button';
     resetOneBtn.className = 'btn';
-    resetOneBtn.textContent = '恢复此键默认';
+    resetOneBtn.textContent = t('buttons.resetOneDefault');
     resetOneBtn.addEventListener('click', () => {
         model.buttonMap[index] = DEFAULT_BUTTON_MASKS[index] >>> 0;
         refresh();
@@ -393,7 +389,7 @@ function openComboPickerModal(index, model, markDirty, onApply) {
     const doneBtn = document.createElement('button');
     doneBtn.type = 'button';
     doneBtn.className = 'btn-primary';
-    doneBtn.textContent = '完成';
+    doneBtn.textContent = t('buttons.done');
     doneBtn.addEventListener('click', () => close());
 
     leftGroup.appendChild(clearBtn);
@@ -424,7 +420,7 @@ function openComboPickerModal(index, model, markDirty, onApply) {
             chip.classList.toggle('is-selected', on);
             chip.setAttribute('aria-pressed', on ? 'true' : 'false');
         }
-        fillMaskTags(previewValue, 'logical', m, '无（禁用）', (bit) => {
+        fillMaskTags(previewValue, 'logical', m, t('buttons.noneDisabled'), (bit) => {
             const fb = DS4_LOGICAL_BUTTONS.find((x) => x.bit === bit);
             return fb ? fb.short : `bit${bit}`;
         });
@@ -471,7 +467,7 @@ function renderDebounceCard(model, ctx) {
     card.className = 'section-card';
 
     const title = document.createElement('h3');
-    title.textContent = '按键消抖';
+    title.textContent = t('buttons.debounceTitle');
     card.appendChild(title);
 
     const row = document.createElement('div');
@@ -479,7 +475,7 @@ function renderDebounceCard(model, ctx) {
 
     const labelEl = document.createElement('span');
     labelEl.className = 'config-label';
-    labelEl.textContent = '消抖时间';
+    labelEl.textContent = t('buttons.debounceLabel');
     row.appendChild(labelEl);
 
     const input = document.createElement('div');
@@ -504,7 +500,7 @@ function renderDebounceCard(model, ctx) {
 
     const rangeEl = document.createElement('span');
     rangeEl.className = 'config-range';
-    rangeEl.textContent = `0-${DEBOUNCE_MAX_MS} ms（0 = 关闭消抖直通）`;
+    rangeEl.textContent = t('buttons.debounceRange', { max: DEBOUNCE_MAX_MS });
 
     // 0~50 整数钳位：越界值固件会判 INVALID_DATA，这里先在 UI 侧收口
     const clamp = (v) => Math.min(DEBOUNCE_MAX_MS, Math.max(0, Math.round(v)));
@@ -533,7 +529,7 @@ function renderDebounceCard(model, ctx) {
 
     const hint = document.createElement('p');
     hint.className = 'placeholder-text';
-    hint.textContent = '修改后请点击底边栏 [保存] 写入固件。消抖为恒定毫秒窗口（与 250Hz~8kHz 回报率无关）；0 ms 表示关闭消抖，抖动将原样上报。';
+    hint.textContent = t('buttons.debounceHint');
     card.appendChild(hint);
 
     return card;

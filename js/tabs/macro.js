@@ -14,6 +14,7 @@
 import { serial } from '../serial.js';
 import { msp, MSP_CMD } from '../msp.js';
 import { showMessage, showConfirm } from '../components/dialog.js';
+import { t } from '../i18n/index.js';
 import {
     PHYSICAL_BUTTONS,
     DS4_LOGICAL_BUTTONS,
@@ -46,7 +47,7 @@ export const MACRO_STEP_MS_MAX = 65535;
 export const MACRO_MODE_MAX = 2;                // MACRO_MODE_TOGGLE
 
 // 执行模式（与固件 MacroPlayMode 同序）
-const MODE_NAMES = ['单次执行', '按住循环', '开关切换'];
+const MODE_NAME_KEYS = ['macro.modeOnce', 'macro.modeHold', 'macro.modeToggle'];
 const MODE_DETAIL = ['ONCE', 'HOLD', 'TOGGLE'];
 
 // 在线录制：抖动过滤阈值（同一状态持续不足 5ms 视为抖动）
@@ -64,17 +65,17 @@ const REC_FAIL_BACKOFF_MS = 60;
 
 // 弹窗内分组（物理键 26 路 / 逻辑键 18 位）
 const PHYS_GROUPS = [
-    { title: '十字方向键', bits: [0, 1, 2, 3] },
-    { title: '动作键', bits: [4, 5, 6, 7] },
-    { title: '肩键与扳机', bits: [8, 9, 10, 11] },
-    { title: '摇杆与系统键', bits: [12, 13, 14, 15, 16, 17] },
-    { title: '扩展键 BTN1 ~ BTN8', bits: [18, 19, 20, 21, 22, 23, 24, 25] },
+    { get title() { return t('macro.groupPhysDpad'); }, bits: [0, 1, 2, 3] },
+    { get title() { return t('macro.groupPhysFace'); }, bits: [4, 5, 6, 7] },
+    { get title() { return t('macro.groupPhysShoulder'); }, bits: [8, 9, 10, 11] },
+    { get title() { return t('macro.groupPhysSystem'); }, bits: [12, 13, 14, 15, 16, 17] },
+    { get title() { return t('macro.groupPhysExt'); }, bits: [18, 19, 20, 21, 22, 23, 24, 25] },
 ];
 const LOGICAL_GROUPS = [
-    { title: '方向键', bits: [1, 2, 3, 4] },
-    { title: '动作键', bits: [5, 6, 7, 8] },
-    { title: '肩键与扳机', bits: [9, 10, 11, 12] },
-    { title: '摇杆与系统键', bits: [13, 14, 15, 16, 17, 18] },
+    { get title() { return t('macro.groupLogDpad'); }, bits: [1, 2, 3, 4] },
+    { get title() { return t('macro.groupLogFace'); }, bits: [5, 6, 7, 8] },
+    { get title() { return t('macro.groupLogShoulder'); }, bits: [9, 10, 11, 12] },
+    { get title() { return t('macro.groupLogSystem'); }, bits: [13, 14, 15, 16, 17, 18] },
 ];
 
 //--------------------------------------------------------------------+
@@ -129,7 +130,20 @@ function clampInt(value, min, max, fallback = min) {
 /** 物理键短名：'十字键上 (UP)' → '十字键上'，'扩展键 BTN1' → 'BTN1' */
 function shortPhysName(name) {
     const cut = String(name).split(/[（(]/)[0].trim();
-    return cut.replace(/^扩展键\s*/, '') || cut;
+    return cut.replace(/^(?:扩展键|Ext)\s*/i, '') || cut;
+}
+
+export function isMacroRecording() {
+    return Boolean(rec && rec.running);
+}
+
+function syncMacroLangLock() {
+    if (typeof document === 'undefined') return;
+    const btn = document.getElementById('lang-switch-btn');
+    if (btn) {
+        btn.disabled = rec.running;
+        btn.setAttribute('title', rec.running ? t('lang.busyLockedTitle') : t('lang.toggleTitle'));
+    }
 }
 
 function isZeroStep(step) {
@@ -234,7 +248,7 @@ export function normalizeMacroSlot(rawSlot) {
     const slot = createDefaultMacroSlot();
 
     if (!rawSlot || typeof rawSlot !== 'object' || Array.isArray(rawSlot)) {
-        return { slot, valid: false, reason: '不是宏对象' };
+        return { slot, valid: false, reason: t('macro.notMacroObject') };
     }
 
     const rawSteps = Array.isArray(rawSlot.steps) ? rawSlot.steps : [];
@@ -259,8 +273,8 @@ export function normalizeMacroSlot(rawSlot) {
 
     const valid = (slot.triggerMask !== 0) && (slot.stepCount > 0);
     let reason = '';
-    if (slot.triggerMask === 0) reason = '未绑定触发键';
-    else if (slot.stepCount === 0) reason = '步数为 0';
+    if (slot.triggerMask === 0) reason = t('macro.unboundTrigger');
+    else if (slot.stepCount === 0) reason = t('macro.zeroSteps');
 
     return { slot, valid, reason };
 }
@@ -297,18 +311,18 @@ function stepTotalMs(slot) {
 /** 触发物理键摘要（'未绑定' / 'L1 + R1' / '十字键上 + L1 等 4 键'） */
 function slotTriggerText(slot) {
     const mask = (Number(slot && slot.triggerMask) & MACRO_TRIGGER_MASK_ALL) >>> 0;
-    if (mask === 0) return '未绑定';
+    if (mask === 0) return t('macro.unbound');
     const names = [];
     for (const item of PHYSICAL_BUTTONS) {
         if ((mask & (1 << item.bit)) !== 0) names.push(shortPhysName(item.name));
     }
-    if (names.length === 0) return '未绑定';
+    if (names.length === 0) return t('macro.unbound');
     if (names.length <= 3) return names.join(' + ');
-    return `${names.slice(0, 3).join(' + ')} 等 ${names.length} 键`;
+    return t('macro.triggerMany', { first: names.slice(0, 3).join(' + '), count: names.length });
 }
 
 function modeName(mode) {
-    return MODE_NAMES[clampInt(mode, 0, MACRO_MODE_MAX, 0)];
+    return t(MODE_NAME_KEYS[clampInt(mode, 0, MACRO_MODE_MAX, 0)]);
 }
 
 //--------------------------------------------------------------------+
@@ -349,11 +363,11 @@ function parseSnapshot(payload) {
 }
 
 function formatCaptureState(state) {
-    if (!state) return '等待数据…';
+    if (!state) return t('macro.waitingData');
     const parts = [];
-    parts.push(state.mask === 0 ? '无按键' : formatButtonMask(state.mask));
-    if (state.lx || state.ly) parts.push(`左摇杆 ${state.lx >= 0 ? '+' : ''}${state.lx},${state.ly >= 0 ? '+' : ''}${state.ly}`);
-    if (state.rx || state.ry) parts.push(`右摇杆 ${state.rx >= 0 ? '+' : ''}${state.rx},${state.ry >= 0 ? '+' : ''}${state.ry}`);
+    parts.push(state.mask === 0 ? t('macro.noKey') : formatButtonMask(state.mask));
+    if (state.lx || state.ly) parts.push(`${t('macro.leftStick')} ${state.lx >= 0 ? '+' : ''}${state.lx},${state.ly >= 0 ? '+' : ''}${state.ly}`);
+    if (state.rx || state.ry) parts.push(`${t('macro.rightStick')} ${state.rx >= 0 ? '+' : ''}${state.rx},${state.ry >= 0 ? '+' : ''}${state.ry}`);
     return parts.join(' · ');
 }
 
@@ -384,32 +398,29 @@ export function renderMacroTab(container, model, ctx) {
     // ---- 顶部说明 ----
     const banner = document.createElement('div');
     banner.className = 'notice-banner';
-    banner.innerHTML = '宏功能支持 <b>8 个独立槽位</b>（配置组 5 ~ 12，每槽最多 <b>16 步</b>）：'
-        + '先绑定<b>触发物理按键</b>（可组合），再选择执行模式，然后用<b>在线录制器</b>把手柄上的实际操作用 0x1B 快照录下来，'
-        + '或直接在下方表格里逐步编辑。宏保存后<b>立即生效</b>，无需重启；'
-        + '注意触发键屏蔽（BLOCK_TRIGGER）默认开启，触发期间该键不会再输出原生按键。';
+    banner.innerHTML = t('macro.bannerHtml');
     container.appendChild(banner);
 
     // ---- 1. 8 槽位总览 ----
     const clearBtn = document.createElement('button');
     clearBtn.className = 'btn';
-    clearBtn.textContent = '清空当前宏';
+    clearBtn.textContent = t('macro.clearCurrent');
     clearBtn.addEventListener('click', onClearSlot);
 
-    const slotCard = buildCard('宏槽位（8 个 · 点击切换）', [clearBtn]);
+    const slotCard = buildCard(t('macro.slotsTitle'), [clearBtn]);
     slotGridEl = document.createElement('div');
     slotGridEl.className = 'macro-slot-grid';
     slotCard.appendChild(slotGridEl);
     container.appendChild(slotCard);
 
     // ---- 2. 触发条件与运行模式 ----
-    const triggerCard = buildCard('触发条件与运行模式');
+    const triggerCard = buildCard(t('macro.triggerCardTitle'));
     triggerBodyEl = document.createElement('div');
     triggerCard.appendChild(triggerBodyEl);
     container.appendChild(triggerCard);
 
     // ---- 3. 在线录制器 ----
-    const recCard = buildCard('在线录制器（手柄实操 · 0x1B 实时快照）');
+    const recCard = buildCard(t('macro.recCardTitle'));
     recBodyEl = document.createElement('div');
     recCard.appendChild(recBodyEl);
     container.appendChild(recCard);
@@ -426,14 +437,14 @@ export function renderMacroTab(container, model, ctx) {
     });
     stickToggleRef = stickCb;
     stepsStickToggle.appendChild(stickCb);
-    stepsStickToggle.appendChild(document.createTextNode('显示摇杆微调列'));
+    stepsStickToggle.appendChild(document.createTextNode(t('macro.showStickCols')));
 
     addStepBtnRef = document.createElement('button');
     addStepBtnRef.className = 'btn';
-    addStepBtnRef.textContent = '+ 添加步骤';
+    addStepBtnRef.textContent = t('macro.addStep');
     addStepBtnRef.addEventListener('click', onAddStep);
 
-    const stepsCard = buildCard('动作序列', [stepsStickToggle, addStepBtnRef]);
+    const stepsCard = buildCard(t('macro.stepsCardTitle'), [stepsStickToggle, addStepBtnRef]);
     stepsTitleEl = stepsCard.querySelector('h3');
     stepsBodyEl = document.createElement('div');
     stepsCard.appendChild(stepsBodyEl);
@@ -496,12 +507,12 @@ function refreshSlotCards() {
 
         const name = document.createElement('span');
         name.className = 'macro-slot-name';
-        name.textContent = `宏 ${i + 1}`;
+        name.textContent = t('macro.macroName', { n: i + 1 });
         top.appendChild(name);
 
         const badge = document.createElement('span');
         badge.className = `macro-slot-badge ${bound ? 'on' : 'off'}`;
-        badge.textContent = bound ? '已启用' : '未绑定';
+        badge.textContent = bound ? t('macro.badgeEnabled') : t('macro.badgeUnbound');
         top.appendChild(badge);
         card.appendChild(top);
 
@@ -511,7 +522,7 @@ function refreshSlotCards() {
         // 槽位卡片同样用图标表达触发键，与触发条件区 / 选择弹窗保持同一套视觉语言
         const triggerTags = document.createElement('span');
         triggerTags.className = 'ds-btn-tags';
-        fillMaskTags(triggerTags, 'physical', slot.triggerMask, '未绑定',
+        fillMaskTags(triggerTags, 'physical', slot.triggerMask, t('macro.unbound'),
             (bit) => (PHYSICAL_BUTTONS[bit] ? shortPhysName(PHYSICAL_BUTTONS[bit].name) : `bit${bit}`),
             { max: 3 });
         trigger.appendChild(triggerTags);
@@ -519,7 +530,12 @@ function refreshSlotCards() {
 
         const meta = document.createElement('div');
         meta.className = 'macro-slot-meta';
-        meta.textContent = `${modeName(slot.mode)} · ${count}/${MACRO_MAX_STEPS} 步 · ${total} ms`;
+        meta.textContent = t('macro.slotMeta', {
+            mode: modeName(slot.mode),
+            count,
+            max: MACRO_MAX_STEPS,
+            ms: total,
+        });
         card.appendChild(meta);
 
         card.addEventListener('click', () => onSelectSlot(i));
@@ -530,7 +546,7 @@ function refreshSlotCards() {
 function onSelectSlot(index) {
     if (index === activeSlot) return;
     if (rec.running) {
-        showMessage('录制进行中', '请先点击 [停止并写入当前宏] 结束当前录制，再切换宏槽位。');
+        showMessage(t('macro.recBusyTitle'), t('macro.recBusySwitchMsg'));
         return;
     }
     activeSlot = index;
@@ -543,11 +559,14 @@ function onSelectSlot(index) {
 
 async function onClearSlot() {
     if (rec.running) {
-        await showMessage('录制进行中', '请先点击 [停止并写入当前宏] 结束当前录制，再清空槽位。');
+        await showMessage(t('macro.recBusyTitle'), t('macro.recBusyClearMsg'));
         return;
     }
     const slot = getSlot();
-    const ok = await showConfirm(`清空宏 ${activeSlot + 1}`, '将把该槽位重置为「未绑定、0 步、单次执行、默认屏蔽触发键」。确定继续吗？');
+    const ok = await showConfirm(
+        t('macro.clearConfirmTitle', { n: activeSlot + 1 }),
+        t('macro.clearConfirmMsg')
+    );
     if (!ok) return;
 
     const fresh = createDefaultMacroSlot();
@@ -576,7 +595,7 @@ function refreshTriggerSection() {
 
     const triggerLabel = document.createElement('span');
     triggerLabel.className = 'config-label';
-    triggerLabel.textContent = '触发按键';
+    triggerLabel.textContent = t('macro.triggerLabel');
     triggerRow.appendChild(triggerLabel);
 
     const triggerInput = document.createElement('div');
@@ -589,19 +608,19 @@ function refreshTriggerSection() {
     // 触发键是 26 路物理键位掩码 → 用物理位图标表（与按键映射表同一套图形语言）
     const triggerTags = document.createElement('span');
     triggerTags.className = 'ds-btn-tags';
-    fillMaskTags(triggerTags, 'physical', slot.triggerMask, '未绑定',
+    fillMaskTags(triggerTags, 'physical', slot.triggerMask, t('macro.unbound'),
         (bit) => (PHYSICAL_BUTTONS[bit] ? shortPhysName(PHYSICAL_BUTTONS[bit].name) : `bit${bit}`),
         { max: 4 });
     triggerBtn.appendChild(triggerTags);
     triggerBtn.classList.toggle('is-empty', !bound);
-    triggerBtn.title = '点击选择触发物理按键（支持单键或组合键）';
+    triggerBtn.title = t('macro.triggerBtnTitle');
     triggerBtn.addEventListener('click', () => openPhysicalPicker());
     triggerInput.appendChild(triggerBtn);
 
     const clearBindBtn = document.createElement('button');
     clearBindBtn.type = 'button';
     clearBindBtn.className = 'btn';
-    clearBindBtn.textContent = '清除绑定';
+    clearBindBtn.textContent = t('macro.clearBind');
     clearBindBtn.disabled = !bound;
     clearBindBtn.addEventListener('click', () => {
         slot.triggerMask = 0;
@@ -620,17 +639,17 @@ function refreshTriggerSection() {
 
     const modeLabel = document.createElement('span');
     modeLabel.className = 'config-label';
-    modeLabel.textContent = '执行模式';
+    modeLabel.textContent = t('macro.modeLabel');
     modeRow.appendChild(modeLabel);
 
     const modeInput = document.createElement('div');
     modeInput.className = 'config-input';
 
     const modeSelect = document.createElement('select');
-    MODE_NAMES.forEach((name, i) => {
+    MODE_NAME_KEYS.forEach((key, i) => {
         const opt = document.createElement('option');
         opt.value = String(i);
-        opt.textContent = `${i}：${name} (${MODE_DETAIL[i]})`;
+        opt.textContent = `${i}: ${t(key)} (${MODE_DETAIL[i]})`;
         modeSelect.appendChild(opt);
     });
     modeSelect.value = String(clampInt(slot.mode, 0, MACRO_MODE_MAX, 0));
@@ -649,7 +668,7 @@ function refreshTriggerSection() {
 
     const holdLabel = document.createElement('span');
     holdLabel.className = 'config-label';
-    holdLabel.textContent = '长按阈值';
+    holdLabel.textContent = t('macro.holdLabel');
     holdRow.appendChild(holdLabel);
 
     const holdInput = document.createElement('div');
@@ -668,7 +687,7 @@ function refreshTriggerSection() {
 
     const holdRange = document.createElement('span');
     holdRange.className = 'config-range';
-    holdRange.textContent = `0 ~ ${MACRO_HOLD_MS_MAX} ms（0 = 按下立即触发）`;
+    holdRange.textContent = t('macro.holdRange', { max: MACRO_HOLD_MS_MAX });
     holdInput.appendChild(holdRange);
 
     // 失去焦点（change）时钳位，越界值固件会判 INVALID_DATA
@@ -694,7 +713,7 @@ function refreshTriggerSection() {
 
     const flagLabel = document.createElement('span');
     flagLabel.className = 'config-label';
-    flagLabel.textContent = '屏蔽触发键';
+    flagLabel.textContent = t('macro.flagLabel');
     flagRow.appendChild(flagLabel);
 
     const flagInput = document.createElement('div');
@@ -711,14 +730,14 @@ function refreshTriggerSection() {
         refreshSlotCards();
     });
     flagWrap.appendChild(flagCb);
-    flagWrap.appendChild(document.createTextNode('触发期间屏蔽该触发键的原生按键输出（BLOCK_TRIGGER）'));
+    flagWrap.appendChild(document.createTextNode(t('macro.flagDesc')));
     flagInput.appendChild(flagWrap);
     flagRow.appendChild(flagInput);
     triggerBodyEl.appendChild(flagRow);
 
     const hint = document.createElement('p');
     hint.className = 'placeholder-text';
-    hint.textContent = '触发键支持组合（同时按下才算触发）。修改后点击底边栏 [保存] 写入固件；宏保存后立即生效，无需重启。';
+    hint.textContent = t('macro.triggerHint');
     triggerBodyEl.appendChild(hint);
 }
 
@@ -726,13 +745,13 @@ function refreshTriggerSection() {
 function openPhysicalPicker() {
     const slot = getSlot();
     openBitPicker({
-        title: `选择触发物理按键 · 宏 ${activeSlot + 1}`,
-        subtitle: `26 路物理键 · 组合键需同时按下 · 当前 ${slotTriggerText(slot)}`,
+        title: t('macro.pickTriggerTitle', { n: activeSlot + 1 }),
+        subtitle: t('macro.pickTriggerSub', { current: slotTriggerText(slot) }),
         groups: PHYS_GROUPS.map((g) => ({
             title: g.title,
             items: g.bits.map((bit) => {
                 const info = PHYSICAL_BUTTONS[bit];
-                return { bit, short: shortPhysName(info.name), label: `${info.name}（bit${info.bit} · ${info.pin}）` };
+                return { bit, short: shortPhysName(info.name), label: `${info.name} (bit${info.bit} · ${info.pin})` };
             }),
         })),
         getMask: () => (Number(slot.triggerMask) & MACRO_TRIGGER_MASK_ALL) >>> 0,
@@ -740,7 +759,7 @@ function openPhysicalPicker() {
         // 触发键 = 物理位序，查 PHYSICAL 图标表
         iconOf: (bit) => physicalIconKey(bit),
         // 掩码 → 文案（物理键走槽位摘要，逻辑键走 DS4 逻辑功能名）
-        formatMask: (mask) => (mask === 0 ? '未绑定' : slotTriggerText({ triggerMask: mask })),
+        formatMask: (mask) => (mask === 0 ? t('macro.unbound') : slotTriggerText({ triggerMask: mask })),
         onToggle: (bit) => {
             slot.triggerMask = (((Number(slot.triggerMask) & MACRO_TRIGGER_MASK_ALL) ^ ((1 << bit) >>> 0)) & MACRO_TRIGGER_MASK_ALL) >>> 0;
             notifyDirty();
@@ -753,7 +772,7 @@ function openPhysicalPicker() {
             refreshSlotCards();
             refreshTriggerSection();
         },
-        clearLabel: '清除绑定',
+        clearLabel: t('macro.clearBind'),
     });
 }
 
@@ -763,8 +782,8 @@ function openLogicalPicker(stepIndex) {
     const step = slot.steps[stepIndex];
     if (!step) return;
     openBitPicker({
-        title: `第 ${stepIndex + 1} 步 · 输出 DS4 按键`,
-        subtitle: '可勾选 0 个（纯延时等待）、1 个或多个逻辑按键',
+        title: t('macro.pickStepTitle', { step: stepIndex + 1 }),
+        subtitle: t('macro.pickStepSub'),
         groups: LOGICAL_GROUPS.map((g) => ({
             title: g.title,
             items: g.bits.map((bit) => {
@@ -776,7 +795,7 @@ function openLogicalPicker(stepIndex) {
         bitValue: (bit) => ds4BtnBit(bit),
         // 步内 mask = DS4 逻辑位序，查 LOGICAL 图标表
         iconOf: (bit) => logicalIconKey(bit),
-        formatMask: (mask) => (mask === 0 ? '无（纯延时等待）' : formatButtonMask(mask)),
+        formatMask: (mask) => (mask === 0 ? t('macro.noneDelay') : formatButtonMask(mask)),
         onToggle: (bit) => {
             step.mask = (((Number(step.mask) & DS4_LOGICAL_MASK_ALL) ^ ds4BtnBit(bit)) & DS4_LOGICAL_MASK_ALL) >>> 0;
             notifyDirty();
@@ -789,7 +808,7 @@ function openLogicalPicker(stepIndex) {
             refreshSlotCards();
             refreshStepsSection();
         },
-        clearLabel: '设为无（纯延时）',
+        clearLabel: t('macro.setNoneDelay'),
     });
 }
 
@@ -826,7 +845,7 @@ function openBitPicker(opts) {
     closeBtn.type = 'button';
     closeBtn.className = 'macro-picker-close';
     closeBtn.textContent = '×';
-    closeBtn.title = '关闭（Esc）';
+    closeBtn.title = t('buttons.closeEsc');
     closeBtn.addEventListener('click', () => close());
 
     head.appendChild(titleBox);
@@ -837,7 +856,7 @@ function openBitPicker(opts) {
     const preview = document.createElement('div');
     preview.className = 'macro-picker-preview';
     const previewLabel = document.createElement('span');
-    previewLabel.textContent = '当前：';
+    previewLabel.textContent = t('macro.modalCurrent');
     const previewValue = document.createElement('b');
     preview.appendChild(previewLabel);
     preview.appendChild(previewValue);
@@ -890,7 +909,7 @@ function openBitPicker(opts) {
     const clearBtn = document.createElement('button');
     clearBtn.type = 'button';
     clearBtn.className = 'btn';
-    clearBtn.textContent = opts.clearLabel || '清除';
+    clearBtn.textContent = opts.clearLabel || t('macro.clearGeneric');
     clearBtn.addEventListener('click', () => {
         opts.onClear();
         refresh();
@@ -899,7 +918,7 @@ function openBitPicker(opts) {
     const doneBtn = document.createElement('button');
     doneBtn.type = 'button';
     doneBtn.className = 'btn-primary';
-    doneBtn.textContent = '完成';
+    doneBtn.textContent = t('buttons.done');
     doneBtn.addEventListener('click', () => close());
 
     footer.appendChild(clearBtn);
@@ -955,7 +974,7 @@ function refreshRecSection() {
 
     const optLabel = document.createElement('span');
     optLabel.className = 'config-label';
-    optLabel.textContent = '录制选项';
+    optLabel.textContent = t('macro.recOptLabel');
     optRow.appendChild(optLabel);
 
     const optInput = document.createElement('div');
@@ -970,7 +989,7 @@ function refreshRecSection() {
         rec.captureSticks = stickCb.checked;
     });
     stickWrap.appendChild(stickCb);
-    stickWrap.appendChild(document.createTextNode('同时录制摇杆轨迹（默认关闭，避免正常推杆被录入）'));
+    stickWrap.appendChild(document.createTextNode(t('macro.recStickLabel')));
     optInput.appendChild(stickWrap);
     optRow.appendChild(optInput);
     recBodyEl.appendChild(optRow);
@@ -981,7 +1000,7 @@ function refreshRecSection() {
 
     const btnLabel = document.createElement('span');
     btnLabel.className = 'config-label';
-    btnLabel.textContent = '录制操作';
+    btnLabel.textContent = t('macro.recOpLabel');
     btnRow.appendChild(btnLabel);
 
     const btnInput = document.createElement('div');
@@ -990,14 +1009,14 @@ function refreshRecSection() {
     const startBtn = document.createElement('button');
     startBtn.type = 'button';
     startBtn.className = 'btn-primary';
-    startBtn.textContent = rec.running ? '录制中…' : '开始录制';
+    startBtn.textContent = rec.running ? t('macro.recRunningBtn') : t('macro.recStartBtn');
     startBtn.disabled = rec.running;
     startBtn.addEventListener('click', () => startRecording());
 
     const stopBtn = document.createElement('button');
     stopBtn.type = 'button';
     stopBtn.className = 'btn';
-    stopBtn.textContent = '停止并写入当前宏';
+    stopBtn.textContent = t('macro.recStopBtn');
     stopBtn.disabled = !rec.running;
     stopBtn.addEventListener('click', () => finishRecording(false));
 
@@ -1025,9 +1044,9 @@ function refreshRecSection() {
         return v;
     };
 
-    recStepsEl = mkStat('已录步数');
-    recTimeEl = mkStat('累计时长');
-    recStateEl = mkStat('当前捕获', true);
+    recStepsEl = mkStat(t('macro.recStepsLabel'));
+    recTimeEl = mkStat(t('macro.recTimeLabel'));
+    recStateEl = mkStat(t('macro.recCurrentLabel'), true);
     recBodyEl.appendChild(statRow);
 
     if (!rec.running) {
@@ -1036,18 +1055,15 @@ function refreshRecSection() {
         recStepsEl.textContent = `${res ? res.steps : 0} / ${MACRO_MAX_STEPS}`;
         recTimeEl.textContent = `${res ? res.ms : 0} ms`;
         recStateEl.textContent = res
-            ? `上次录制已写入「宏 ${res.slot + 1}」（${res.steps} 步 / ${res.ms} ms）`
-            : '未开始录制';
+            ? t('macro.recLastSaved', { n: res.slot + 1, steps: res.steps, ms: res.ms })
+            : t('macro.recNotStarted');
     } else {
         updateRecUi(true);
     }
 
     const hint = document.createElement('p');
     hint.className = 'placeholder-text';
-    hint.textContent = '录制原理：以 0x1B 快照逐帧串行轮询（单飞，上一帧回来后才排下一帧），'
-        + '用固件微秒时间戳的无符号差值累加每个状态的持续毫秒数，自动忽略开头的空等待、'
-        + '合并连续同态、过滤小于 5ms 的抖动，停止时裁掉尾部空等待。'
-        + '录制的按键按当前「按键映射」（组 4）转换到 DS4 逻辑键，最多 16 步。';
+    hint.textContent = t('macro.recHint');
     recBodyEl.appendChild(hint);
 }
 
@@ -1071,6 +1087,7 @@ function startRecording() {
     lastRecResult = null;
     resetRecState();
     rec.running = true;
+    syncMacroLangLock();
     lastRecUiTs = 0;
     refreshRecSection();
     scheduleNextFrame();
@@ -1228,6 +1245,7 @@ async function finishRecording(auto) {
 
     stopPolling();
     rec.running = false;
+    syncMacroLangLock();
 
     // 收尾：把最后一个挂起态按已累计时长落成一步
     pushPendingStep();
@@ -1241,7 +1259,7 @@ async function finishRecording(auto) {
     if (captured.length === 0) {
         resetRecState();
         refreshRecSection();
-        await showMessage('录制结束', '本次没有捕获到任何有效动作（未检测到按键或摇杆输入），当前宏保持不变。');
+        await showMessage(t('macro.recEndedTitle'), t('macro.recEndedEmpty'));
         return;
     }
 
@@ -1262,12 +1280,18 @@ async function finishRecording(auto) {
     refreshStepsSection();
 
     const needTrigger = ((Number(slot.triggerMask) & MACRO_TRIGGER_MASK_ALL) >>> 0) === 0;
-    const tail = needTrigger ? '\n\n注意：该槽位尚未绑定触发按键，请在上方「触发按键」里选择后才能使用。' : '';
+    const tail = needTrigger ? t('macro.recNeedTriggerTail') : '';
 
     if (auto) {
-        await showMessage('录制已自动停止', `已录满 ${MACRO_MAX_STEPS} 步，录制自动停止并写入「宏 ${activeSlot + 1}」。${tail}\n\n点击底边栏 [保存] 写入固件 Flash。`);
+        await showMessage(
+            t('macro.recAutoStoppedTitle'),
+            t('macro.recAutoStoppedMsg', { max: MACRO_MAX_STEPS, slot: activeSlot + 1, tail })
+        );
     } else {
-        await showMessage('录制完成', `已写入「宏 ${activeSlot + 1}」：${captured.length} 步，总时长 ${stepTotalMs(slot)} ms。${tail}\n\n点击底边栏 [保存] 写入固件 Flash。`);
+        await showMessage(
+            t('macro.recDoneTitle'),
+            t('macro.recDoneMsg', { slot: activeSlot + 1, steps: captured.length, ms: stepTotalMs(slot), tail })
+        );
     }
 }
 
@@ -1278,6 +1302,7 @@ async function finishRecording(auto) {
 export function stopMacroRecording() {
     const wasRunning = rec.running;
     rec.running = false;
+    syncMacroLangLock();
     stopPolling();
     resetRecState();
     if (wasRunning) refreshRecSection();
@@ -1290,7 +1315,7 @@ function updateStepsTitle() {
     if (!stepsTitleEl) return;
     const slot = getSlot();
     const count = clampInt(slot.stepCount, 0, MACRO_MAX_STEPS, 0);
-    stepsTitleEl.textContent = `动作序列（${count} / ${MACRO_MAX_STEPS} 步 · 总时长 ${stepTotalMs(slot)} ms）`;
+    stepsTitleEl.textContent = t('macro.stepsTitleCount', { count, max: MACRO_MAX_STEPS, ms: stepTotalMs(slot) });
     if (addStepBtnRef) addStepBtnRef.disabled = count >= MACRO_MAX_STEPS;
 }
 
@@ -1309,14 +1334,20 @@ function refreshStepsSection() {
     if (count === 0) {
         const empty = document.createElement('p');
         empty.className = 'placeholder-text';
-        empty.textContent = '当前宏还没有动作步：可以用上方在线录制器录一段，或点击 [+ 添加步骤] 手动添加（默认 100 ms 纯延时步）。';
+        empty.textContent = t('macro.stepsEmpty');
         stepsBodyEl.appendChild(empty);
         return;
     }
 
     const head = document.createElement('div');
     head.className = `macro-step-head${showStickCols ? ' with-sticks' : ''}`;
-    const headCells = ['步', '输出 DS4 按键', ...(showStickCols ? ['LX', 'LY', 'RX', 'RY'] : []), '时长 (ms)', '操作'];
+    const headCells = [
+        t('macro.colStep'),
+        t('macro.colOutputKeys'),
+        ...(showStickCols ? ['LX', 'LY', 'RX', 'RY'] : []),
+        t('macro.colDuration'),
+        t('macro.colAction'),
+    ];
     for (const text of headCells) {
         const cell = document.createElement('span');
         cell.textContent = text;
@@ -1330,9 +1361,7 @@ function refreshStepsSection() {
 
     const hint = document.createElement('p');
     hint.className = 'placeholder-text';
-    hint.textContent = '步内按键为 DS4 逻辑位（bit1~18），与「按键映射」表里的功能位同一套编码；'
-        + '摇杆为相对中点的偏移（-2048 ~ +2047，0 = 不干预物理摇杆）；时长 1 ~ 65535 ms。'
-        + '未使用的步会被编码成全 0，固件校验要求如此。';
+    hint.textContent = t('macro.stepsHint');
     stepsBodyEl.appendChild(hint);
 }
 
@@ -1355,14 +1384,14 @@ function buildStepRow(slot, index, count) {
     // 步内 mask 是 DS4 逻辑位 → 用逻辑位图标表，与多选弹窗完全一致
     const maskTags = document.createElement('span');
     maskTags.className = 'ds-btn-tags';
-    fillMaskTags(maskTags, 'logical', step.mask, '无（纯延时等待）',
+    fillMaskTags(maskTags, 'logical', step.mask, t('macro.noneDelay'),
         (bit) => {
             const fb = DS4_LOGICAL_BUTTONS.find((x) => x.bit === bit);
             return fb ? fb.short : `bit${bit}`;
         },
         { max: 4 });
     maskBtn.appendChild(maskTags);
-    maskBtn.title = '点击选择本步输出的 DS4 逻辑按键';
+    maskBtn.title = t('macro.stepMaskTitle');
     maskBtn.classList.toggle('is-empty', step.mask === 0);
     maskBtn.addEventListener('click', () => openLogicalPicker(index));
     row.appendChild(maskBtn);
@@ -1435,10 +1464,10 @@ function buildStepRow(slot, index, count) {
         return b;
     };
 
-    actions.appendChild(mkBtn('↑', '上移', index === 0, () => onMoveStep(index, -1)));
-    actions.appendChild(mkBtn('↓', '下移', index >= count - 1, () => onMoveStep(index, 1)));
-    actions.appendChild(mkBtn('⧉', '复制本步', count >= MACRO_MAX_STEPS, () => onCopyStep(index)));
-    actions.appendChild(mkBtn('✕', '删除本步', false, () => onDeleteStep(index), true));
+    actions.appendChild(mkBtn('↑', t('macro.actMoveUp'), index === 0, () => onMoveStep(index, -1)));
+    actions.appendChild(mkBtn('↓', t('macro.actMoveDown'), index >= count - 1, () => onMoveStep(index, 1)));
+    actions.appendChild(mkBtn('⧉', t('macro.actDuplicate'), count >= MACRO_MAX_STEPS, () => onCopyStep(index)));
+    actions.appendChild(mkBtn('✕', t('macro.actDelete'), false, () => onDeleteStep(index), true));
     row.appendChild(actions);
 
     return row;

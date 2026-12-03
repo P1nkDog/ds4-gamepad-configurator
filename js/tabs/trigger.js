@@ -5,6 +5,8 @@
  * 不支持模拟扳机与扳机死区配置，故暂以占位展示。
  */
 
+import { t } from '../i18n/index.js';
+
 /**
  * 渲染扳机 Tab
  * @param {HTMLElement} container
@@ -16,12 +18,12 @@ export function renderTriggerTab(container) {
     card.className = 'section-card';
 
     const h = document.createElement('h3');
-    h.textContent = '扳机配置';
+    h.textContent = t('trigger.title');
     card.appendChild(h);
 
     const placeholder = document.createElement('p');
     placeholder.className = 'placeholder-text';
-    placeholder.textContent = '待完善（当前固件暂不支持扳机模拟/死区配置）';
+    placeholder.textContent = t('trigger.placeholder');
     card.appendChild(placeholder);
 
     container.appendChild(card);

@@ -14,6 +14,7 @@
 
 import { serial } from '../serial.js';
 import { msp, MSP_CMD } from '../msp.js';
+import { t } from '../i18n/index.js';
 
 // 摇杆配置组 ID（与固件 config.h 一致）
 const GROUP_JOYSTICK_CALIB = 1;
@@ -84,13 +85,13 @@ const adcPercent = (v) => (clampAdc(v) / ADC_MAX * 100).toFixed(2) + '%';
 //--------------------------------------------------------------------+
 async function calibRequest(cmd, data = []) {
     const resp = await msp.request(serial, cmd, data, 2000);
-    if (resp === null) throw new Error(`MSP 超时 cmd=0x${cmd.toString(16).padStart(2, '0')}`);
-    if (resp.isError) throw new Error(`MSP 错误 cmd=0x${cmd.toString(16).padStart(2, '0')} status=${resp.payload[0]}`);
+    if (resp === null) throw new Error(t('joystick.mspTimeout', { cmd: cmd.toString(16).padStart(2, '0') }));
+    if (resp.isError) throw new Error(t('joystick.mspError', { cmd: cmd.toString(16).padStart(2, '0'), status: resp.payload[0] }));
     // 固件失败帧同样走 '>'，必须再看 payload 里的状态码，否则
     // "越阶调用被拒绝"会被当成校准步骤成功。
     const statusIdx = CALIB_STATUS_INDEX[cmd];
     if (statusIdx !== undefined && resp.payload[statusIdx] !== 0) {
-        throw new Error(`固件拒绝 cmd=0x${cmd.toString(16).padStart(2, '0')} status=${resp.payload[statusIdx]}`);
+        throw new Error(t('joystick.fwRejected', { cmd: cmd.toString(16).padStart(2, '0'), status: resp.payload[statusIdx] }));
     }
     return resp;
 }
@@ -117,8 +118,8 @@ export function renderJoystickTab(container, model, ctx) {
     const subTabBar = document.createElement('div');
     subTabBar.className = 'sub-tab-bar';
     const sticks = [
-        { key: 'left', label: '左摇杆' },
-        { key: 'right', label: '右摇杆' },
+        { key: 'left', label: t('joystick.tabLeft') },
+        { key: 'right', label: t('joystick.tabRight') },
     ];
     let currentStick = 'left';
     const buttons = sticks.map((s) => {
@@ -154,32 +155,32 @@ export function renderJoystickTab(container, model, ctx) {
         const isLeft = (stick === 'left');
 
         // 固件侧 LX/LY 共用 deadzone_left、RX/RY 共用 deadzone_right，故每侧只渲染一行
-        const sectionDeadzone = section('死区（12-bit ADC count）');
+        const sectionDeadzone = section(t('joystick.secDeadzone'));
         sectionDeadzone.appendChild(isLeft
-            ? deadzoneRow('deadzoneLeft', '左摇杆死区（LX / LY 共用）')
-            : deadzoneRow('deadzoneRight', '右摇杆死区（RX / RY 共用）'));
+            ? deadzoneRow('deadzoneLeft', t('joystick.deadzoneLeft'))
+            : deadzoneRow('deadzoneRight', t('joystick.deadzoneRight')));
         parent.appendChild(sectionDeadzone);
 
         // 轴向反转：作用于固件"死区满量程映射之后"的最终输出
         //   切换反转不需要重新校准摇杆（标定坐标系与 raw 都不动），中点恒为 2048
         if (!Number.isFinite(model.invertMask)) model.invertMask = 0;
-        const sectionInvert = section('轴向反转');
+        const sectionInvert = section(t('joystick.secInvert'));
         sectionInvert.appendChild(isLeft ? invertRow('lx') : invertRow('rx'));
         sectionInvert.appendChild(isLeft ? invertRow('ly') : invertRow('ry'));
         parent.appendChild(sectionInvert);
 
-        const sectionCalib = section('中心校准（手动）');
-        sectionCalib.appendChild(calibRow('中心值 X', model.calib[xAxis], 'center'));
-        sectionCalib.appendChild(calibRow('中心值 Y', model.calib[yAxis], 'center'));
-        sectionCalib.appendChild(calibRow('最小值 X', model.calib[xAxis], 'min'));
-        sectionCalib.appendChild(calibRow('最小值 Y', model.calib[yAxis], 'min'));
-        sectionCalib.appendChild(calibRow('最大值 X', model.calib[xAxis], 'max'));
-        sectionCalib.appendChild(calibRow('最大值 Y', model.calib[yAxis], 'max'));
+        const sectionCalib = section(t('joystick.secCalib'));
+        sectionCalib.appendChild(calibRow(t('joystick.calibCenterX'), model.calib[xAxis], 'center'));
+        sectionCalib.appendChild(calibRow(t('joystick.calibCenterY'), model.calib[yAxis], 'center'));
+        sectionCalib.appendChild(calibRow(t('joystick.calibMinX'), model.calib[xAxis], 'min'));
+        sectionCalib.appendChild(calibRow(t('joystick.calibMinY'), model.calib[yAxis], 'min'));
+        sectionCalib.appendChild(calibRow(t('joystick.calibMaxX'), model.calib[xAxis], 'max'));
+        sectionCalib.appendChild(calibRow(t('joystick.calibMaxY'), model.calib[yAxis], 'max'));
         parent.appendChild(sectionCalib);
 
         const hint = document.createElement('p');
         hint.className = 'placeholder-text';
-        hint.textContent = '修改后请点击底边栏 [保存] 写入固件。校准向导会自动写入并保存。';
+        hint.textContent = t('joystick.hint');
         parent.appendChild(hint);
     }
 
@@ -252,7 +253,7 @@ export function renderJoystickTab(container, model, ctx) {
         row.className = 'config-row';
         const labelEl = document.createElement('span');
         labelEl.className = 'config-label';
-        labelEl.textContent = `${axisKey.toUpperCase()} 轴反转`;
+        labelEl.textContent = t('joystick.axisInvertLabel', { axis: axisKey.toUpperCase() });
         row.appendChild(labelEl);
 
         const input = document.createElement('div');
@@ -268,13 +269,13 @@ export function renderJoystickTab(container, model, ctx) {
         box.checked = (model.invertMask & bit) !== 0;
 
         const stateEl = document.createElement('span');
-        stateEl.textContent = box.checked ? '已反转' : '正常';
+        stateEl.textContent = box.checked ? t('joystick.inverted') : t('joystick.normal');
 
         box.addEventListener('change', () => {
             if (box.checked) model.invertMask |= bit;
             else model.invertMask &= ~bit;
             model.invertMask &= INVERT_MASK_ALL;   // 只保留 bit0~3
-            stateEl.textContent = box.checked ? '已反转' : '正常';
+            stateEl.textContent = box.checked ? t('joystick.inverted') : t('joystick.normal');
             ctx.markDirty(GROUP_GAMEPAD_SETTINGS);
         });
 
@@ -355,12 +356,12 @@ function renderWizardSection(model, ctx) {
     const card = document.createElement('div');
     card.className = 'section-card';
     card.style.marginBottom = '12px';
-    card.innerHTML = '<h3>校准向导</h3>';
+    card.innerHTML = `<h3>${t('joystick.wizardTitle')}</h3>`;
 
     // 状态行
     const statusEl = document.createElement('p');
     statusEl.className = 'placeholder-text';
-    statusEl.textContent = '空闲：点击 [① 开始校准] 开始。';
+    statusEl.textContent = t('joystick.wizardIdle');
     card.appendChild(statusEl);
 
     // 按钮行
@@ -379,38 +380,38 @@ function renderWizardSection(model, ctx) {
         return b;
     };
 
-    mkBtn('start', '① 开始校准', async () => {
+    mkBtn('start', t('joystick.btnStart'), async () => {
         try {
             await calibRequest(MSP_CMD.CALIB_START);
             wizardStep = 1;
-            setStatus('已开始。请把摇杆拨到中间位置。');
+            setStatus(t('joystick.statusStarted'));
             refreshButtons();
-        } catch (e) { setStatus('失败：' + e.message); }
+        } catch (e) { setStatus(t('joystick.statusFailed', { message: e.message })); }
     });
 
-    mkBtn('sample', '② 采样中心', async () => {
+    mkBtn('sample', t('joystick.btnSample'), async () => {
         try {
             const resp = await calibRequest(MSP_CMD.CALIB_SAMPLE);
             const centers = readCenters(resp.payload);
             AXES.forEach((a, i) => { model.calib[a.key].center = centers[i]; });
             ctx.markDirty(GROUP_JOYSTICK_CALIB);
             wizardStep = 2;
-            setStatus('已采样中心：' + centers.join('/') + '。接下来把摇杆转到最大行程（画圈）。');
+            setStatus(t('joystick.statusSampled', { centers: centers.join('/') }));
             refreshButtons();
-        } catch (e) { setStatus('失败：' + e.message); }
+        } catch (e) { setStatus(t('joystick.statusFailed', { message: e.message })); }
     });
 
-    mkBtn('track', '③ 开始跟踪', async () => {
+    mkBtn('track', t('joystick.btnTrack'), async () => {
         try {
             await calibRequest(MSP_CMD.CALIB_TRACK);
             wizardStep = 3;
-            setStatus('跟踪中：请以最大行程画圈约 10 圈，完成后点 [④ 完成并保存]。');
+            setStatus(t('joystick.statusTracking'));
             startLive();
             refreshButtons();
-        } catch (e) { setStatus('失败：' + e.message); }
+        } catch (e) { setStatus(t('joystick.statusFailed', { message: e.message })); }
     });
 
-    mkBtn('end', '④ 完成并保存', async () => {
+    mkBtn('end', t('joystick.btnEnd'), async () => {
         try {
             const resp = await calibRequest(MSP_CMD.CALIB_END);
             const values = readCalibAll(resp.payload);
@@ -423,15 +424,15 @@ function renderWizardSection(model, ctx) {
             wizardStep = 0;
             // 不停实时刷新：固件已退出跟踪态，映射输出恢复正常，
             // 面板继续刷新才能让用户立刻看到校准后的效果
-            setStatus('完成，已保存到 Flash。');
+            setStatus(t('joystick.statusDone'));
             refreshButtons();
-        } catch (e) { setStatus('失败：' + e.message); }
+        } catch (e) { setStatus(t('joystick.statusFailed', { message: e.message })); }
     });
 
-    mkBtn('cancel', '取消校准', async () => {
+    mkBtn('cancel', t('joystick.btnCancel'), async () => {
         try { await calibRequest(MSP_CMD.CALIB_CANCEL); } catch (e) {}
         wizardStep = 0;
-        setStatus('已取消。');
+        setStatus(t('joystick.statusCancelled'));
         refreshButtons();
     });
 
@@ -474,14 +475,13 @@ function readCalibAll(payload) {
 function renderLiveSection() {
     const card = document.createElement('div');
     card.className = 'section-card';
-    card.innerHTML = '<h3>实时显示（自动刷新）</h3>';
+    card.innerHTML = `<h3>${t('joystick.liveTitle')}</h3>`;
 
     // 语义说明：左右两列各自代表什么，以及"跟踪期间为什么右侧恒为 2048"
     const caption = document.createElement('p');
     caption.className = 'placeholder-text';
     caption.style.margin = '0 0 8px';
-    caption.textContent = '左：原始 ADC（0 ~ 4095，进度条跟随此值）　右：映射输出'
-        + '（跟踪 / 已采样中心期间固件固定输出中点 2048，属正常现象）。';
+    caption.textContent = t('joystick.liveCaption');
     card.appendChild(caption);
 
     const rowsEl = document.createElement('div');
@@ -527,7 +527,7 @@ function renderLiveSection() {
             // 钉死期把映射值压暗，避免用户误以为它也是实时值
             rowEls[i].out.style.opacity = pinned ? '0.55' : '1';
             rowEls[i].out.title = pinned
-                ? '跟踪 / 已采样中心期间固件固定输出中点 2048，映射在校准完成后恢复'
+                ? t('joystick.liveCenterHint')
                 : '';
         }
         return true;
@@ -573,4 +573,4 @@ function stopLive() {
     if (liveTimer) { clearTimeout(liveTimer); liveTimer = null; }
 }
 
-export { GROUP_JOYSTICK_CALIB, GROUP_GAMEPAD_SETTINGS };
+export { GROUP_JOYSTICK_CALIB, GROUP_GAMEPAD_SETTINGS, stopLive as stopJoystickLive };
