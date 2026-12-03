@@ -1,0 +1,24 @@
+{
+  "repoUrl": "https://github.com/P1nkDog/ds4-gamepad-configurator",
+  "branch": "main",
+  "docs": [
+    {
+      "id": "guide",
+      "title": "使用指南",
+      "file": "README.zh-CN.md",
+      "summary": "快速开始、功能说明与常见问题"
+    },
+    {
+      "id": "technical",
+      "title": "技术文档",
+      "file": "docs/technical.md",
+      "summary": "网页端架构、MSP/WCH ISP 协议与 UI 体系"
+    },
+    {
+      "id": "readme-en",
+      "title": "English",
+      "file": "README.md",
+      "summary": "English documentation and quick start"
+    }
+  ]
+}
