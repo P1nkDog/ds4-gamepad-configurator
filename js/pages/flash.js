@@ -12,6 +12,8 @@ import { showMessage } from '../components/dialog.js';
 import { parseFirmware } from '../format.js';
 
 const APP_VERSION = 'v0.1.0';
+const WCH_ISP_VENDOR_IDS = [0x4348, 0x1a86];
+const WCH_ISP_PRODUCT_ID = 0x55e0;
 
 // 在线烧录：只读站点 firmware/ 目录下的固件清单（同源，无 CORS）
 // 固件由 tools/sync_firmware.py 从 GitHub Release 同步进来，页面不直接访问 GitHub
@@ -27,6 +29,7 @@ const REFRESH_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 
 let containerRef = null;
 let connected = false;
+let hasPairedUsbDevice = false;
 let flasher = null;
 let chipInfo = null;
 let currentFlashTab = 'local';
@@ -91,12 +94,35 @@ function onProgress(event) {
 }
 
 //--------------------------------------------------------------------+
-// 连接 / 断开
+// 连接 / 一键重连 / 断开
 //--------------------------------------------------------------------+
+async function probePairedUsbDevice() {
+    let found = false;
+    try {
+        if (navigator.usb && typeof navigator.usb.getDevices === 'function') {
+            const devices = await navigator.usb.getDevices();
+            found = devices.some(
+                (d) => WCH_ISP_VENDOR_IDS.includes(d.vendorId) && d.productId === WCH_ISP_PRODUCT_ID
+            );
+        }
+    } catch (e) {
+        found = false;
+    }
+
+    hasPairedUsbDevice = found;
+    if (!connected) {
+        const reconnectBtn = document.getElementById('flash-btn-reconnect');
+        if (reconnectBtn) reconnectBtn.hidden = !hasPairedUsbDevice;
+    }
+    return found;
+}
+
 async function handleConnect() {
     const btn = document.getElementById('flash-btn-connect');
+    const reconnectBtn = document.getElementById('flash-btn-reconnect');
     try {
         if (btn) { btn.disabled = true; btn.textContent = '连接中...'; }
+        if (reconnectBtn) reconnectBtn.disabled = true;
 
         // 统一使用 WebUSB 连接，不再询问连接方式
         const { WchIspFlasher } = await import('../flasher.js');
@@ -123,6 +149,47 @@ async function handleConnect() {
         connected = false;
         chipInfo = null;
         await showMessage('连接失败', err && err.message ? err.message : String(err));
+    } finally {
+        rerenderIfActive();
+    }
+}
+
+async function handleReconnect() {
+    const reconnectBtn = document.getElementById('flash-btn-reconnect');
+    const connectBtn = document.getElementById('flash-btn-connect');
+    try {
+        if (reconnectBtn) { reconnectBtn.disabled = true; reconnectBtn.textContent = '重连中...'; }
+        if (connectBtn) connectBtn.disabled = true;
+
+        const { WchIspFlasher } = await import('../flasher.js');
+        const { WebUsbTransport } = await import('../webusb.js');
+
+        const transports = await WebUsbTransport.openPaired();
+        if (!transports.length) {
+            throw new Error('未检测到已授权的 WCH ISP 设备，请确认设备已插入或点击「连接」重新选择');
+        }
+
+        const [transport, ...extras] = transports;
+        for (const extra of extras) {
+            try { await extra.close(); } catch (e) {}
+        }
+
+        flasher = new WchIspFlasher(transport);
+        flasher.onLog = appendLog;
+        flasher.onProgress = onProgress;
+
+        chipInfo = await flasher.connect();
+        connected = true;
+        currentFlashTab = 'local';
+    } catch (err) {
+        if (flasher) {
+            try { await flasher.close(); } catch (e) {}
+        }
+        flasher = null;
+        connected = false;
+        chipInfo = null;
+        await showMessage('一键重连失败', err && err.message ? err.message : String(err));
+        await probePairedUsbDevice();
     } finally {
         rerenderIfActive();
     }
@@ -220,7 +287,10 @@ export function renderFlashPage(container) {
 
     const rightHtml = connected
         ? '<button class="btn-disconnect" id="flash-btn-disconnect">断开连接</button>'
-        : '<button class="btn-connect" id="flash-btn-connect">连接</button>';
+        : `<div class="connect-actions">
+            <button class="btn-connect-secondary" id="flash-btn-reconnect"${hasPairedUsbDevice ? '' : ' hidden'}>一键重连</button>
+            <button class="btn-connect" id="flash-btn-connect">连接</button>
+        </div>`;
 
     const bar = renderTabBar(tabs, currentFlashTab, (key) => {
         currentFlashTab = key;
@@ -242,8 +312,15 @@ export function renderFlashPage(container) {
     const connectBtn = document.getElementById('flash-btn-connect');
     if (connectBtn) connectBtn.addEventListener('click', handleConnect);
 
+    const reconnectBtn = document.getElementById('flash-btn-reconnect');
+    if (reconnectBtn) reconnectBtn.addEventListener('click', handleReconnect);
+
     const disconnectBtn = document.getElementById('flash-btn-disconnect');
     if (disconnectBtn) disconnectBtn.addEventListener('click', handleDisconnect);
+
+    if (!connected) {
+        probePairedUsbDevice();
+    }
 
     renderContent(contentEl);
 }
