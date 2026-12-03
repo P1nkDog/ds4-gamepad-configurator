@@ -9,11 +9,12 @@
 
 import { renderTabBar, setActiveTab } from '../components/tabs.js';
 import { showMessage } from '../components/dialog.js';
-import { parseFirmware } from '../format.js';
+import { parseFirmware, readFirmwareFile } from '../format.js';
 
 const APP_VERSION = 'v0.1.0';
 const WCH_ISP_VENDOR_IDS = [0x4348, 0x1a86];
 const WCH_ISP_PRODUCT_ID = 0x55e0;
+const ALLOWED_FIRMWARE_EXTS = ['.bin', '.hex', '.ihex', '.elf'];
 
 // 在线烧录：只读站点 firmware/ 目录下的固件清单（同源，无 CORS）
 // 固件由 tools/sync_firmware.py 从 GitHub Release 同步进来，页面不直接访问 GitHub
@@ -34,7 +35,9 @@ let flasher = null;
 let chipInfo = null;
 let currentFlashTab = 'local';
 let firmwareCache = null;          // 固件清单数组（来自 firmware/manifest.json）
-let selectedFirmwareFile = null;   // 当前选中的固件文件名
+let selectedFirmwareFile = null;   // 当前选中的在线固件文件名
+let selectedLocalFile = null;      // 当前选中的本地固件 File（跨 Tab 保持）
+let selectedLocalMeta = null;      // 解析后的本地固件元数据 { image, error }
 
 // 日志（跨渲染保留）
 const logLines = [];
@@ -206,6 +209,67 @@ async function handleDisconnect() {
 }
 
 //--------------------------------------------------------------------+
+// 固件校验与本地文件选择（支持拖拽与 Tab 切换持久化）
+//--------------------------------------------------------------------+
+function isAllowedFirmwareFile(file) {
+    if (!file || !file.name) return false;
+    const lower = file.name.toLowerCase();
+    return ALLOWED_FIRMWARE_EXTS.some((ext) => lower.endsWith(ext));
+}
+
+function validateFirmwareImage(image) {
+    if (!image || !image.data || image.data.length === 0) {
+        return { ok: false, reason: '固件镜像为空（0 字节），已拦截写入/校验操作。' };
+    }
+    const baseAddress = image.baseAddress || 0;
+    if (baseAddress !== 0) {
+        return {
+            ok: false,
+            reason: `固件基地址为 0x${baseAddress.toString(16)}，仅支持从地址 0x0 开始的固件，已拦截写入/校验操作。`,
+        };
+    }
+    const flashSize = chipInfo?.chip?.flashSize || 0;
+    if (flashSize > 0 && image.data.length > flashSize) {
+        return {
+            ok: false,
+            reason: `固件镜像体积（${formatBytes(image.data.length)}）超出芯片 Flash 容量（${formatBytes(flashSize)}），已拦截写入/校验操作。`,
+        };
+    }
+    return { ok: true, reason: '' };
+}
+
+async function selectLocalFile(file) {
+    if (!file) {
+        selectedLocalFile = null;
+        selectedLocalMeta = null;
+        renderLocalFileCard();
+        return;
+    }
+
+    if (!isAllowedFirmwareFile(file)) {
+        selectedLocalFile = null;
+        selectedLocalMeta = {
+            image: null,
+            error: `不支持的文件格式（${file.name}），请选择 .bin / .hex / .elf 固件文件`,
+        };
+        renderLocalFileCard();
+        return;
+    }
+
+    selectedLocalFile = file;
+    try {
+        const image = await readFirmwareFile(file);
+        selectedLocalMeta = { image, error: '' };
+    } catch (err) {
+        selectedLocalMeta = {
+            image: null,
+            error: `固件解析失败：${err && err.message ? err.message : String(err)}`,
+        };
+    }
+    renderLocalFileCard();
+}
+
+//--------------------------------------------------------------------+
 // 烧录
 //--------------------------------------------------------------------+
 async function handleFlash() {
@@ -219,10 +283,20 @@ async function handleFlash() {
         return;
     }
 
-    const fileInput = document.getElementById('firmware-file');
-    const file = fileInput && fileInput.files[0];
-    if (!file) {
-        await showMessage('提示', '请先选择固件文件');
+    if (!selectedLocalFile) {
+        await showMessage('提示', '请先选择或拖入固件文件');
+        return;
+    }
+
+    if (selectedLocalMeta?.error || !selectedLocalMeta?.image) {
+        await showMessage('固件无法烧录', selectedLocalMeta?.error || '固件尚未解析完成，请重新选择文件');
+        return;
+    }
+
+    const check = validateFirmwareImage(selectedLocalMeta.image);
+    if (!check.ok) {
+        appendLog(`烧录拦截: ${check.reason}`, true);
+        await showMessage('固件体积/地址拦截', check.reason);
         return;
     }
 
@@ -237,7 +311,7 @@ async function handleFlash() {
 
         lastPhase = '';
         lastMilestone = -1;
-        await flasher.flash(file, options);
+        await flasher.flash(selectedLocalMeta.image, options);
 
         if (statusEl) statusEl.textContent = '状态: 烧录完成';
         appendLog('烧录完成');
@@ -409,7 +483,7 @@ function renderLocalTab(contentEl) {
                 <label for="firmware-file" class="file-input-label">选择文件</label>
             </div>
             <div class="local-file-card" id="local-file-card">
-                <div class="release-hint">未选择文件（支持 .bin / .hex / .elf）</div>
+                <div class="release-hint">未选择文件（将 .bin / .hex / .elf 固件拖到此处，或点击上方「选择文件」）</div>
             </div>
             <div class="flash-options">
                 <label class="flash-option"><input type="checkbox" id="opt-erase" checked><span>擦除</span></label>
@@ -425,23 +499,64 @@ function renderLocalTab(contentEl) {
 
     const fileInput = document.getElementById('firmware-file');
     fileInput.addEventListener('change', () => {
-        renderLocalFileCard(fileInput.files[0]);
+        if (fileInput.files && fileInput.files[0]) {
+            selectLocalFile(fileInput.files[0]);
+        }
     });
 
+    const dropZone = document.getElementById('local-file-card');
+    if (dropZone) {
+        let dragDepth = 0;
+        dropZone.addEventListener('dragenter', (e) => {
+            e.preventDefault();
+            dragDepth += 1;
+            dropZone.classList.add('is-dragover');
+        });
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        });
+        dropZone.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            dragDepth = Math.max(0, dragDepth - 1);
+            if (dragDepth === 0) dropZone.classList.remove('is-dragover');
+        });
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dragDepth = 0;
+            dropZone.classList.remove('is-dragover');
+            const dropped = e.dataTransfer?.files?.[0];
+            if (dropped) {
+                selectLocalFile(dropped);
+            }
+        });
+    }
+
+    renderLocalFileCard();
     renderLog();
 }
 
 /**
- * 本地烧录：把已选文件渲染成与在线烧录一致的固件卡片
+ * 本地烧录：把已选文件渲染成与在线烧录一致的固件卡片（附镜像体积占比与越界告警）
  */
-function renderLocalFileCard(file) {
+function renderLocalFileCard() {
     const box = document.getElementById('local-file-card');
     if (!box) return;
 
-    if (!file) {
-        box.innerHTML = '<div class="release-hint">未选择文件（支持 .bin / .hex / .elf）</div>';
+    if (!selectedLocalFile && selectedLocalMeta?.error) {
+        box.innerHTML = `<div class="release-hint release-hint-error">${escapeHtml(selectedLocalMeta.error)}</div>`;
         return;
     }
+
+    if (!selectedLocalFile) {
+        box.innerHTML = '<div class="release-hint">未选择文件（将 .bin / .hex / .elf 固件拖到此处，或点击上方「选择文件」）</div>';
+        return;
+    }
+
+    const file = selectedLocalFile;
+    const image = selectedLocalMeta?.image || null;
+    const parseErr = selectedLocalMeta?.error || '';
+    const flashSize = chipInfo?.chip?.flashSize || 0;
 
     const fw = {
         tag: parseTagFromFileName(file.name),
@@ -455,7 +570,35 @@ function renderLocalFileCard(file) {
     box.innerHTML = '';
     const item = document.createElement('div');
     item.className = 'release-item release-item-static selected';
-    item.appendChild(buildFirmwareInfo(fw));
+    const infoEl = buildFirmwareInfo(fw);
+
+    if (image) {
+        const usageEl = document.createElement('div');
+        usageEl.className = 'firmware-usage';
+        const imgLen = image.data.length;
+        const capText = flashSize > 0
+            ? `${formatBytes(imgLen)} / ${formatBytes(flashSize)} (${((imgLen / flashSize) * 100).toFixed(1)}%)`
+            : `${formatBytes(imgLen)}`;
+        usageEl.textContent = `镜像体积: ${capText} · 格式: ${(image.format || 'bin').toUpperCase()} · 基地址: 0x${(image.baseAddress || 0).toString(16)}`;
+        infoEl.appendChild(usageEl);
+
+        const check = validateFirmwareImage(image);
+        if (!check.ok) {
+            item.classList.add('is-invalid');
+            const warnEl = document.createElement('div');
+            warnEl.className = 'firmware-alert-error';
+            warnEl.textContent = check.reason;
+            infoEl.appendChild(warnEl);
+        }
+    } else if (parseErr) {
+        item.classList.add('is-invalid');
+        const warnEl = document.createElement('div');
+        warnEl.className = 'firmware-alert-error';
+        warnEl.textContent = parseErr;
+        infoEl.appendChild(warnEl);
+    }
+
+    item.appendChild(infoEl);
     box.appendChild(item);
 }
 
@@ -785,7 +928,15 @@ async function handleOnlineFlash() {
 
         // 必须带文件名解析：否则 .hex 会被当成裸二进制写入
         const image = parseFirmware(bytes, fw.fileName);
-        appendLog(`解析格式: ${image.format}，基地址 0x${(image.baseAddress || 0).toString(16)}`);
+        appendLog(`解析格式: ${image.format}，基地址 0x${(image.baseAddress || 0).toString(16)}，镜像体积 ${formatBytes(image.data.length)}`);
+
+        const check = validateFirmwareImage(image);
+        if (!check.ok) {
+            appendLog(`烧录拦截: ${check.reason}`, true);
+            if (statusEl) statusEl.textContent = '状态: 固件校验拦截';
+            await showMessage('固件体积/地址拦截', check.reason);
+            return;
+        }
 
         if (statusEl) statusEl.textContent = '状态: 烧录中';
         lastPhase = '';
