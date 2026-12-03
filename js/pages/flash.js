@@ -206,6 +206,7 @@ async function handleConnect() {
         flasher.onProgress = onProgress;
 
         chipInfo = await flasher.connect();
+        logChipDiagnostics(chipInfo);
         connected = true;
         currentFlashTab = 'online';
     } catch (err) {
@@ -250,6 +251,7 @@ async function handleReconnect() {
         flasher.onProgress = onProgress;
 
         chipInfo = await flasher.connect();
+        logChipDiagnostics(chipInfo);
         connected = true;
         currentFlashTab = 'online';
     } catch (err) {
@@ -699,6 +701,7 @@ async function handleResetConfig() {
         appendLog('选项字节已恢复出厂默认值，正在重新读取配置...');
 
         chipInfo = await flasher.connect();
+        logChipDiagnostics(chipInfo, '重置配置后芯片诊断信息');
         appendLog('芯片配置已刷新');
         if (statusEl) statusEl.textContent = '状态: 配置已重置';
         rerenderIfActive();
@@ -1439,6 +1442,43 @@ function formatHex32(value) {
     return `0x${((value >>> 0).toString(16)).toUpperCase().padStart(8, '0')}`;
 }
 
+function formatRegisterFields(fields) {
+    if (!Array.isArray(fields) || !fields.length) return [];
+    return fields.map((f) => {
+        const valStr = f.value > 9 ? `0x${f.value.toString(16).toUpperCase()}` : String(f.value);
+        return `${f.name}=${valStr}${f.explanation ? ` (${f.explanation})` : ''}`;
+    });
+}
+
+function logChipDiagnostics(info, title = '芯片诊断信息') {
+    if (!info) return;
+    const flashSizeText = info.chip?.flashSize ? formatBytes(info.chip.flashSize) : '未知';
+    const btverText = formatBootloaderVersion(info.bootloader);
+    const uidHex = formatBytesHex(info.uid) || '未知';
+    const isProtected = Boolean(info.codeFlashProtected);
+
+    appendLog(`--- ${title} ---`);
+    appendLog(`芯片型号: ${info.name || '未知'}`);
+    appendLog(`Flash 容量: ${flashSizeText}`);
+    appendLog(`Bootloader: ${btverText}`);
+    appendLog(`读保护: ${isProtected ? '已保护' : '未保护'}`);
+    appendLog(`UID: ${uidHex}`);
+
+    const regs = Array.isArray(info.config) ? info.config : [];
+    for (const reg of regs) {
+        const expSuffix = reg.explanation ? ` (${reg.explanation})` : '';
+        appendLog(`选项字节 ${reg.name}: ${formatHex32(reg.value)}${expSuffix}`);
+        const fieldItems = formatRegisterFields(reg.fields);
+        if (fieldItems.length > 0) {
+            appendLog(`位字段 ${reg.name}: ${fieldItems.join(' · ')}`);
+        }
+    }
+
+    const ua = typeof navigator !== 'undefined' && navigator?.userAgent ? ` / ${navigator.userAgent}` : '';
+    appendLog(`环境: 配置器 ${APP_VERSION}${ua}`);
+    appendLog('--------------------');
+}
+
 function buildChipDetailStrip() {
     const strip = document.createElement('div');
     strip.className = 'chip-detail-strip';
@@ -1558,11 +1598,8 @@ function buildChipDetailStrip() {
                 pill.appendChild(expSpan);
             }
 
-            if (Array.isArray(reg.fields) && reg.fields.length > 0) {
-                const fieldSummary = reg.fields.map((f) => {
-                    const valStr = f.value > 9 ? `0x${f.value.toString(16).toUpperCase()}` : String(f.value);
-                    return `${f.name}=${valStr}${f.explanation ? ` (${f.explanation})` : ''}`;
-                });
+            const fieldSummary = formatRegisterFields(reg.fields);
+            if (fieldSummary.length > 0) {
                 pill.title = fieldSummary.join(' · ');
                 fieldEntries.push({ regName: reg.name, items: fieldSummary });
             }
