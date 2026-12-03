@@ -802,12 +802,7 @@ export function renderFlashPage(container) {
     contentEl.className = 'flash-content';
     page.appendChild(contentEl);
 
-    // 底部芯片详情与选项字节状态条（已连接时紧贴底边栏上方）
-    if (connected && chipInfo) {
-        page.appendChild(buildChipDetailStrip());
-    }
-
-    // 底边栏
+    // 底边栏（未连接为单行状态，已连接时合并芯片详情与选项字节）
     const statusBar = buildStatusBar();
     page.appendChild(statusBar);
 
@@ -1492,22 +1487,129 @@ function logChipDiagnostics(info, title = '芯片诊断信息') {
     appendLog('--------------------');
 }
 
-function buildChipDetailStrip() {
-    const strip = document.createElement('div');
-    strip.className = 'chip-detail-strip';
-    strip.id = 'chip-detail-strip';
+function buildChipConfigRow(regs) {
+    const cfgRow = document.createElement('div');
+    cfgRow.className = 'chip-config-row';
 
-    const flashSizeText = chipInfo?.chip?.flashSize ? formatBytes(chipInfo.chip.flashSize) : '未知';
-    const btverText = formatBootloaderVersion(chipInfo?.bootloader);
-    const uidHex = formatBytesHex(chipInfo?.uid) || '未知';
-    const isProtected = Boolean(chipInfo?.codeFlashProtected);
+    const cfgTitle = document.createElement('span');
+    cfgTitle.className = 'chip-detail-label';
+    cfgTitle.textContent = '选项字节';
+    cfgRow.appendChild(cfgTitle);
 
-    // 第一行：芯片基础硬件信息
-    const baseRow = document.createElement('div');
-    baseRow.className = 'chip-detail-row';
+    const pillsWrap = document.createElement('div');
+    pillsWrap.className = 'chip-reg-pills';
+
+    const fieldEntries = [];
+    for (const reg of regs) {
+        const pill = document.createElement('span');
+        pill.className = 'chip-reg-pill';
+
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'chip-reg-name';
+        nameSpan.textContent = reg.name;
+
+        const hexSpan = document.createElement('code');
+        hexSpan.className = 'chip-reg-hex';
+        hexSpan.textContent = formatHex32(reg.value);
+
+        pill.appendChild(nameSpan);
+        pill.appendChild(hexSpan);
+
+        if (reg.explanation) {
+            const expSpan = document.createElement('span');
+            expSpan.className = 'chip-reg-exp';
+            expSpan.textContent = reg.explanation;
+            pill.appendChild(expSpan);
+        }
+
+        const fieldSummary = formatRegisterFields(reg.fields);
+        if (fieldSummary.length > 0) {
+            pill.title = fieldSummary.join(' · ');
+            fieldEntries.push({ regName: reg.name, items: fieldSummary });
+        }
+
+        pillsWrap.appendChild(pill);
+    }
+
+    cfgRow.appendChild(pillsWrap);
+
+    if (fieldEntries.length > 0) {
+        const details = document.createElement('details');
+        details.className = 'chip-fields-details';
+
+        const summary = document.createElement('summary');
+        summary.textContent = '位字段';
+        details.appendChild(summary);
+
+        const body = document.createElement('div');
+        body.className = 'chip-fields-body';
+        for (const entry of fieldEntries) {
+            const line = document.createElement('div');
+            line.className = 'chip-fields-line';
+            const regTag = document.createElement('span');
+            regTag.className = 'chip-reg-name';
+            regTag.textContent = `${entry.regName}:`;
+            const text = document.createElement('span');
+            text.className = 'chip-fields-text';
+            text.textContent = entry.items.join(' · ');
+            line.appendChild(regTag);
+            line.appendChild(text);
+            body.appendChild(line);
+        }
+        details.appendChild(body);
+        cfgRow.appendChild(details);
+    }
+
+    return cfgRow;
+}
+
+function buildStatusBar() {
+    const bar = document.createElement('div');
+
+    if (!connected || !chipInfo) {
+        bar.className = 'status-bar';
+
+        const info = document.createElement('div');
+        info.className = 'status-info';
+
+        const dot = document.createElement('div');
+        dot.className = 'status-dot disconnected';
+
+        const text = document.createElement('span');
+        text.textContent = '未连接';
+
+        info.appendChild(dot);
+        info.appendChild(text);
+
+        const right = document.createElement('div');
+        right.className = 'status-bar-right';
+
+        const version = document.createElement('span');
+        version.className = 'status-chip';
+        version.textContent = `烧录器 ${FLASHER_VERSION}`;
+        right.appendChild(version);
+
+        bar.appendChild(info);
+        bar.appendChild(right);
+        return bar;
+    }
+
+    bar.className = 'status-bar is-detailed';
+
+    const mainRow = document.createElement('div');
+    mainRow.className = 'status-bar-main';
+
+    const dot = document.createElement('div');
+    dot.className = 'status-dot connected';
+    mainRow.appendChild(dot);
+
+    const flashSizeText = chipInfo.chip?.flashSize ? formatBytes(chipInfo.chip.flashSize) : '未知';
+    const btverText = formatBootloaderVersion(chipInfo.bootloader);
+    const uidHex = formatBytesHex(chipInfo.uid) || '未知';
+    const isProtected = Boolean(chipInfo.codeFlashProtected);
 
     const items = [
-        { label: '芯片型号', value: chipInfo?.name || '未知' },
+        { label: '芯片型号', value: chipInfo.name || '未知' },
         { label: 'Flash 容量', value: flashSizeText },
         { label: 'Bootloader', value: btverText },
     ];
@@ -1523,10 +1625,9 @@ function buildChipDetailStrip() {
         val.textContent = item.value;
         cell.appendChild(lbl);
         cell.appendChild(val);
-        baseRow.appendChild(cell);
+        mainRow.appendChild(cell);
     }
 
-    // 读保护徽章
     const protCell = document.createElement('div');
     protCell.className = 'chip-detail-item';
     const protLbl = document.createElement('span');
@@ -1537,11 +1638,13 @@ function buildChipDetailStrip() {
     protBadge.textContent = isProtected ? '已保护' : '未保护';
     protCell.appendChild(protLbl);
     protCell.appendChild(protBadge);
-    baseRow.appendChild(protCell);
+    mainRow.appendChild(protCell);
 
-    // UID + 一键复制
+    const right = document.createElement('div');
+    right.className = 'status-bar-right';
+
     const uidCell = document.createElement('div');
-    uidCell.className = 'chip-detail-item chip-detail-uid';
+    uidCell.className = 'chip-detail-item';
     const uidLbl = document.createElement('span');
     uidLbl.className = 'chip-detail-label';
     uidLbl.textContent = 'UID';
@@ -1551,7 +1654,7 @@ function buildChipDetailStrip() {
     uidCell.appendChild(uidLbl);
     uidCell.appendChild(uidVal);
 
-    if (chipInfo?.uid && chipInfo.uid.length > 0) {
+    if (chipInfo.uid && chipInfo.uid.length > 0) {
         const copyUidBtn = document.createElement('button');
         copyUidBtn.type = 'button';
         copyUidBtn.className = 'btn-copy-inline';
@@ -1571,120 +1674,21 @@ function buildChipDetailStrip() {
         });
         uidCell.appendChild(copyUidBtn);
     }
-    baseRow.appendChild(uidCell);
-    strip.appendChild(baseRow);
-
-    // 第二行：选项字节（Option Bytes）解析标签与可折叠位字段明细
-    const regs = Array.isArray(chipInfo?.config) ? chipInfo.config : [];
-    if (regs.length > 0) {
-        const cfgRow = document.createElement('div');
-        cfgRow.className = 'chip-config-row';
-
-        const cfgTitle = document.createElement('span');
-        cfgTitle.className = 'chip-detail-label';
-        cfgTitle.textContent = '选项字节';
-        cfgRow.appendChild(cfgTitle);
-
-        const pillsWrap = document.createElement('div');
-        pillsWrap.className = 'chip-reg-pills';
-
-        const fieldEntries = [];
-        for (const reg of regs) {
-            const pill = document.createElement('span');
-            pill.className = 'chip-reg-pill';
-
-            const nameSpan = document.createElement('span');
-            nameSpan.className = 'chip-reg-name';
-            nameSpan.textContent = reg.name;
-
-            const hexSpan = document.createElement('code');
-            hexSpan.className = 'chip-reg-hex';
-            hexSpan.textContent = formatHex32(reg.value);
-
-            pill.appendChild(nameSpan);
-            pill.appendChild(hexSpan);
-
-            if (reg.explanation) {
-                const expSpan = document.createElement('span');
-                expSpan.className = 'chip-reg-exp';
-                expSpan.textContent = reg.explanation;
-                pill.appendChild(expSpan);
-            }
-
-            const fieldSummary = formatRegisterFields(reg.fields);
-            if (fieldSummary.length > 0) {
-                pill.title = fieldSummary.join(' · ');
-                fieldEntries.push({ regName: reg.name, items: fieldSummary });
-            }
-
-            pillsWrap.appendChild(pill);
-        }
-
-        cfgRow.appendChild(pillsWrap);
-
-        if (fieldEntries.length > 0) {
-            const details = document.createElement('details');
-            details.className = 'chip-fields-details';
-
-            const summary = document.createElement('summary');
-            summary.textContent = '位字段';
-            details.appendChild(summary);
-
-            const body = document.createElement('div');
-            body.className = 'chip-fields-body';
-            for (const entry of fieldEntries) {
-                const line = document.createElement('div');
-                line.className = 'chip-fields-line';
-                const regTag = document.createElement('span');
-                regTag.className = 'chip-reg-name';
-                regTag.textContent = `${entry.regName}:`;
-                const text = document.createElement('span');
-                text.className = 'chip-fields-text';
-                text.textContent = entry.items.join(' · ');
-                line.appendChild(regTag);
-                line.appendChild(text);
-                body.appendChild(line);
-            }
-            details.appendChild(body);
-            cfgRow.appendChild(details);
-        }
-
-        strip.appendChild(cfgRow);
-    }
-
-    return strip;
-}
-
-function buildStatusBar() {
-    const bar = document.createElement('div');
-    bar.className = 'status-bar';
-
-    const info = document.createElement('div');
-    info.className = 'status-info';
-
-    const dot = document.createElement('div');
-    dot.className = `status-dot ${connected ? 'connected' : 'disconnected'}`;
-
-    const text = document.createElement('span');
-    if (connected && chipInfo) {
-        text.textContent = `芯片型号: ${chipInfo.name}`;
-    } else {
-        text.textContent = '未连接';
-    }
-
-    info.appendChild(dot);
-    info.appendChild(text);
-
-    const right = document.createElement('div');
-    right.style.cssText = 'display:flex;align-items:center;gap:12px;';
+    right.appendChild(uidCell);
 
     const version = document.createElement('span');
     version.className = 'status-chip';
     version.textContent = `烧录器 ${FLASHER_VERSION}`;
     right.appendChild(version);
 
-    bar.appendChild(info);
-    bar.appendChild(right);
+    mainRow.appendChild(right);
+    bar.appendChild(mainRow);
+
+    const regs = Array.isArray(chipInfo.config) ? chipInfo.config : [];
+    if (regs.length > 0) {
+        bar.appendChild(buildChipConfigRow(regs));
+    }
+
     return bar;
 }
 

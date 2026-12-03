@@ -471,7 +471,6 @@ body {
 
 .config-page .tab-bar,
 .flash-page .tab-bar,
-.flash-page .chip-detail-strip,
 .config-page .status-bar,
 .flash-page .status-bar {
   flex-shrink: 0;
@@ -1644,6 +1643,28 @@ body {
   box-shadow: var(--shadow-soft);
 }
 
+.status-bar.is-detailed {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px 16px;
+}
+
+.status-bar-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.status-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
 .status-info {
   display: flex;
   align-items: center;
@@ -1878,35 +1899,12 @@ body {
   transition: width 0.2s;
 }
 
-/* 底部芯片详情与选项字节状态条 */
-.chip-detail-strip {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 10px;
-  padding: 10px 16px;
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  box-shadow: var(--shadow-soft);
-}
-
-.chip-detail-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-}
-
+/* 底部状态栏内嵌芯片详情与选项字节样式 */
 .chip-detail-item {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-}
-
-.chip-detail-uid {
-  margin-left: auto;
 }
 
 .chip-detail-label {
@@ -1980,7 +1978,7 @@ body {
   flex-wrap: wrap;
   gap: 8px 10px;
   padding-top: 8px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--glass-border);
 }
 
 .chip-reg-pills {
