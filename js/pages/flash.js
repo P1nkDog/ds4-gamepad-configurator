@@ -30,6 +30,7 @@ const REFRESH_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 
 let containerRef = null;
 let connected = false;
+let isBusy = false;
 let hasPairedUsbDevice = false;
 let flasher = null;
 let chipInfo = null;
@@ -265,7 +266,35 @@ async function handleReconnect() {
     }
 }
 
+//--------------------------------------------------------------------+
+// 全局操作互斥锁（防止并发 WebUSB 传输冲突）
+//--------------------------------------------------------------------+
+const BUSY_CONTROL_IDS = [
+    'btn-flash',
+    'btn-verify',
+    'flash-btn-disconnect',
+    'btn-erase-all',
+    'btn-unprotect',
+    'btn-reset-config',
+    'btn-reset-chip',
+    'btn-gh-refresh',
+    'firmware-file',
+];
+
+function syncBusyControls() {
+    for (const id of BUSY_CONTROL_IDS) {
+        const el = document.getElementById(id);
+        if (el) el.disabled = isBusy;
+    }
+}
+
+function setBusy(busy) {
+    isBusy = Boolean(busy);
+    syncBusyControls();
+}
+
 async function handleDisconnect() {
+    if (isBusy) return;
     connected = false;
     if (flasher) {
         try { await flasher.close(); } catch (e) {}
@@ -340,6 +369,7 @@ async function selectLocalFile(file) {
 // 烧录
 //--------------------------------------------------------------------+
 async function handleFlash() {
+    if (isBusy) return;
     if (!connected || !flasher) {
         await showMessage('提示', '请先连接设备');
         return;
@@ -372,8 +402,10 @@ async function handleFlash() {
     const flashBtn = document.getElementById('btn-flash');
     const statusEl = document.getElementById('flash-status');
 
+    let finishedOk = false;
+    setBusy(true);
     try {
-        if (flashBtn) { flashBtn.disabled = true; flashBtn.textContent = '烧录中...'; }
+        if (flashBtn) flashBtn.textContent = '烧录中...';
         if (statusEl) statusEl.textContent = '状态: 烧录中';
 
         lastPhase = '';
@@ -383,15 +415,132 @@ async function handleFlash() {
         if (statusEl) statusEl.textContent = '状态: 烧录完成';
         appendLog('烧录完成');
         await showMessage('烧录完成', '固件烧录成功，设备已重置。');
-
-        // 烧录完成后断开连接
-        await handleDisconnect();
+        finishedOk = true;
     } catch (err) {
         if (statusEl) statusEl.textContent = '状态: 烧录失败';
         appendLog(`烧录失败: ${err.message}`, true);
         await showMessage('烧录失败', err.message || String(err));
     } finally {
-        if (flashBtn) { flashBtn.disabled = false; flashBtn.textContent = '烧录'; }
+        setBusy(false);
+        if (flashBtn) flashBtn.textContent = '烧录';
+    }
+
+    // 烧录完成后断开连接
+    if (finishedOk) {
+        await handleDisconnect();
+    }
+}
+
+//--------------------------------------------------------------------+
+// 独立固件校验（不擦除、不改写、不重启、不断开连接）
+//--------------------------------------------------------------------+
+async function handleVerify() {
+    if (isBusy) return;
+    if (!connected || !flasher) {
+        await showMessage('提示', '请先连接设备');
+        return;
+    }
+
+    if (currentFlashTab === 'online') {
+        await handleOnlineVerify();
+        return;
+    }
+
+    if (!selectedLocalFile) {
+        await showMessage('提示', '请先选择或拖入固件文件');
+        return;
+    }
+
+    if (selectedLocalMeta?.error || !selectedLocalMeta?.image) {
+        await showMessage('固件无法校验', selectedLocalMeta?.error || '固件尚未解析完成，请重新选择文件');
+        return;
+    }
+
+    const check = validateFirmwareImage(selectedLocalMeta.image);
+    if (!check.ok) {
+        appendLog(`校验拦截: ${check.reason}`, true);
+        await showMessage('固件体积/地址拦截', check.reason);
+        return;
+    }
+
+    const verifyBtn = document.getElementById('btn-verify');
+    const statusEl = document.getElementById('flash-status');
+
+    setBusy(true);
+    try {
+        if (verifyBtn) verifyBtn.textContent = '校验中...';
+        if (statusEl) statusEl.textContent = '状态: 校验中';
+
+        lastPhase = '';
+        lastMilestone = -1;
+        await flasher.verifyFirmware(selectedLocalMeta.image);
+
+        if (statusEl) statusEl.textContent = '状态: 校验一致';
+        appendLog('固件校验一致');
+        await showMessage('固件校验一致', '芯片内固件与所选本地镜像完全一致。');
+    } catch (err) {
+        if (statusEl) statusEl.textContent = '状态: 校验失败';
+        appendLog(`校验失败: ${err.message || err}`, true);
+        await showMessage('固件校验失败', err && err.message ? err.message : String(err));
+    } finally {
+        setBusy(false);
+        if (verifyBtn) verifyBtn.textContent = '仅校验';
+    }
+}
+
+async function handleOnlineVerify() {
+    const statusEl = document.getElementById('flash-status');
+    const verifyBtn = document.getElementById('btn-verify');
+
+    if (!firmwareCache || !firmwareCache.length) {
+        await showMessage('提示', '暂无可用固件，请稍后点「刷新固件」重试');
+        return;
+    }
+
+    if (!selectedFirmwareFile) {
+        await showMessage('提示', '请先选择一个固件版本');
+        return;
+    }
+    const fw = firmwareCache.find((f) => f.fileName === selectedFirmwareFile);
+    if (!fw) {
+        await showMessage('提示', '版本信息已失效，请点「刷新固件」重试');
+        return;
+    }
+
+    setBusy(true);
+    try {
+        if (verifyBtn) verifyBtn.textContent = '校验中...';
+        if (statusEl) statusEl.textContent = `状态: 读取 ${fw.tag} 固件`;
+
+        const bytes = await downloadFirmware(fw);
+        appendLog(`固件就绪: ${fw.fileName}（${formatBytes(bytes.length)}）`);
+
+        const image = parseFirmware(bytes, fw.fileName);
+        appendLog(`解析格式: ${image.format}，基地址 0x${(image.baseAddress || 0).toString(16)}，镜像体积 ${formatBytes(image.data.length)}`);
+
+        const check = validateFirmwareImage(image);
+        if (!check.ok) {
+            appendLog(`校验拦截: ${check.reason}`, true);
+            if (statusEl) statusEl.textContent = '状态: 固件校验拦截';
+            await showMessage('固件体积/地址拦截', check.reason);
+            return;
+        }
+
+        if (statusEl) statusEl.textContent = '状态: 校验中';
+        lastPhase = '';
+        lastMilestone = -1;
+        await flasher.verifyFirmware(image);
+
+        if (statusEl) statusEl.textContent = '状态: 校验一致';
+        appendLog(`固件校验一致: ${fw.tag}`);
+        await showMessage('固件校验一致', `芯片内固件与在线版本 ${fw.tag} 完全一致。`);
+    } catch (err) {
+        if (statusEl) statusEl.textContent = '状态: 校验失败';
+        appendLog(`校验失败: ${err.message || err}`, true);
+        await showMessage('固件校验失败', err && err.message ? err.message : String(err));
+    } finally {
+        setBusy(false);
+        if (verifyBtn) verifyBtn.textContent = '仅校验';
     }
 }
 
@@ -988,8 +1137,10 @@ async function handleOnlineFlash() {
         return;
     }
 
+    let finishedOk = false;
+    setBusy(true);
     try {
-        if (flashBtn) { flashBtn.disabled = true; flashBtn.textContent = '烧录中...'; }
+        if (flashBtn) flashBtn.textContent = '烧录中...';
         if (statusEl) statusEl.textContent = `状态: 读取 ${fw.tag} 固件`;
 
         const bytes = await downloadFirmware(fw);
@@ -1015,13 +1166,18 @@ async function handleOnlineFlash() {
         if (statusEl) statusEl.textContent = '状态: 烧录完成';
         appendLog('烧录完成');
         await showMessage('烧录完成', `${fw.tag} 固件烧录成功，设备已重置。`);
-        await handleDisconnect();
+        finishedOk = true;
     } catch (err) {
         if (statusEl) statusEl.textContent = '状态: 烧录失败';
         appendLog(`烧录失败: ${err.message || err}`, true);
         await showMessage('烧录失败', err.message || String(err));
     } finally {
-        if (flashBtn) { flashBtn.disabled = false; flashBtn.textContent = '烧录'; }
+        setBusy(false);
+        if (flashBtn) flashBtn.textContent = '烧录';
+    }
+
+    if (finishedOk) {
+        await handleDisconnect();
     }
 }
 
@@ -1081,10 +1237,19 @@ function buildStatusBar() {
     right.appendChild(version);
 
     if (connected) {
+        const verifyBtn = document.createElement('button');
+        verifyBtn.className = 'btn';
+        verifyBtn.id = 'btn-verify';
+        verifyBtn.textContent = '仅校验';
+        verifyBtn.disabled = isBusy;
+        verifyBtn.addEventListener('click', handleVerify);
+        right.appendChild(verifyBtn);
+
         const flashBtn = document.createElement('button');
         flashBtn.className = 'btn-primary';
         flashBtn.id = 'btn-flash';
         flashBtn.textContent = '烧录';
+        flashBtn.disabled = isBusy;
         flashBtn.addEventListener('click', handleFlash);
         right.appendChild(flashBtn);
     }
