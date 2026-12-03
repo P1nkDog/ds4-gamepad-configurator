@@ -413,17 +413,18 @@ function formatEmphasis(text) {
  * @param {string[]} codeLines
  * @returns {string}
  */
-function renderCodeBlock(langRaw, codeLines) {
+function renderCodeBlock(langRaw, codeLines, options = {}) {
     const langClean = String(langRaw || '').trim().split(/\s+/)[0].replace(/[^a-zA-Z0-9_+-]/g, '');
     const langLabel = langClean || 'text';
     const langClass = langClean ? ` class="language-${escapeHtml(langClean.toLowerCase())}"` : '';
     const codeText = codeLines.join('\n');
+    const copyLabel = escapeHtml((options && options.copyLabel) || '复制');
 
     return [
         '<div class="md-code-block">',
         '<div class="md-code-header">',
         `<span class="md-code-lang">${escapeHtml(langLabel)}</span>`,
-        '<button type="button" class="md-code-copy" data-code-copy>复制</button>',
+        `<button type="button" class="md-code-copy" data-code-copy>${copyLabel}</button>`,
         '</div>',
         `<pre class="md-code-pre"><code${langClass}>${escapeHtml(codeText)}</code></pre>`,
         '</div>',
@@ -623,7 +624,7 @@ function parseListBlock(lines, startIdx, baseIndent, options) {
                         i += 1;
                     }
                     if (i < lines.length) i += 1; // 跳过结束围栏
-                    itemParts.push(renderCodeBlock(lang, codeLines));
+                    itemParts.push(renderCodeBlock(lang, codeLines, options));
                     continue;
                 }
             }
@@ -715,7 +716,7 @@ export function renderMarkdown(markdownText, options = {}) {
                 i += 1;
             }
             if (i < lines.length) i += 1;
-            blocks.push(renderCodeBlock(lang, codeLines));
+            blocks.push(renderCodeBlock(lang, codeLines, options));
             continue;
         }
 
