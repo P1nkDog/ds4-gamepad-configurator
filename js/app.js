@@ -14,7 +14,7 @@
 import { applyStaticI18n, onLangChange } from './i18n/index.js';
 import { initLangSwitch, initTheme, renderSidebarNav, updateSidebarNav } from './components/sidebar.js';
 import { renderHomePage } from './pages/home.js';
-import { renderConfigPage, disconnectConfig } from './pages/config.js';
+import { renderConfigPage, disconnectConfig, isConfigBusy } from './pages/config.js';
 import { renderFlashPage, disconnectFlash, isFlashBusy } from './pages/flash.js';
 import { renderDocsPage } from './pages/docs.js';
 import { t } from './i18n/index.js';
@@ -57,7 +57,7 @@ async function navigateTo(pageId) {
  * 语言切换时原地重绘侧边栏与当前页面（不断开现有串口/WebUSB 连接）
  */
 function rerenderCurrentPage() {
-    if (isFlashBusy()) return;
+    if (isFlashBusy() || isConfigBusy()) return;
     const pages = getPages();
     renderSidebarNav(pages, currentPage, navigateTo);
 

@@ -19,12 +19,13 @@ import { msp, MSP_CMD, MSP_STATUS_NAME } from '../msp.js';
 import { renderTabBar, setActiveTab } from '../components/tabs.js';
 import { showMessage, showConfirm } from '../components/dialog.js';
 import { renderButtonsTab } from '../tabs/buttons.js';
-import { renderJoystickTab, GROUP_JOYSTICK_CALIB, GROUP_GAMEPAD_SETTINGS } from '../tabs/joystick.js';
+import { renderJoystickTab, stopJoystickLive, GROUP_JOYSTICK_CALIB, GROUP_GAMEPAD_SETTINGS } from '../tabs/joystick.js';
 import { renderTriggerTab } from '../tabs/trigger.js';
 import { DEFAULT_BUTTON_MASKS, DS4_LOGICAL_MASK_ALL } from '../tabs/button_map.js';
 import {
     renderMacroTab,
     stopMacroRecording,
+    isMacroRecording,
     createDefaultMacroSlots,
     MACRO_SLOT_COUNT,
     MACRO_GROUP_BASE,
@@ -45,8 +46,9 @@ import {
     buildFullBackupExport,
     triggerJsonDownload,
     inspectImportJson,
-    DEFAULT_PROFILE_NAMES,
+    getDefaultProfileNames,
 } from '../profile_io.js';
+import { t } from '../i18n/index.js';
 
 const GROUP_POLLING_RATE = 3;
 const GROUP_BUTTON_MAP = 4;
@@ -137,19 +139,35 @@ const model = {
     // 多配置状态（组 13 / 14 + 0x1C 概览）
     activeProfile: 0,                 // 当前激活配置 0~3
     shortcutEnable: true,             // 手柄快捷键盲切总开关（默认开启）
-    profileNames: [...DEFAULT_PROFILE_NAMES], // 4 套配置名（0x1C 与组 14 共同维护）
-    profileName: DEFAULT_PROFILE_NAMES[0],    // 当前激活配置的编辑态名称（对应组 14）
+    profileNames: getDefaultProfileNames(), // 4 套配置名（0x1C 与组 14 共同维护）
+    profileName: getDefaultProfileNames()[0],    // 当前激活配置的编辑态名称（对应组 14）
     jitEnable: false,                         // 当前激活配置的极速晚装填开关（对应组 15，默认关闭）
-    port: '未连接',
+    port: '',
     device: { variant: '-', api: '-', fw: '-' },
 };
 
 let connected = false;
+let configBusy = false;
 let currentTab = 'buttons';
 let containerRef = null;
 let saveBtnRef = null;
 let dirtyHintRef = null;
 const dirty = new Set();
+
+export function isConfigBusy() {
+    return configBusy || isMacroRecording();
+}
+
+function setConfigBusy(busy) {
+    configBusy = Boolean(busy);
+    if (typeof document === 'undefined') return;
+    const langBtn = document.getElementById('lang-switch-btn');
+    if (langBtn) {
+        const locked = isConfigBusy();
+        langBtn.disabled = locked;
+        langBtn.setAttribute('title', locked ? t('lang.busyLockedTitle') : t('lang.toggleTitle'));
+    }
+}
 
 //--------------------------------------------------------------------+
 // MSP 请求封装
@@ -157,23 +175,21 @@ const dirty = new Set();
 async function mspRequest(cmd, data = [], timeoutMs = 2000) {
     const resp = await msp.request(serial, cmd, data, timeoutMs);
     if (resp === null) {
-        console.error(`MSP 超时: cmd=0x${cmd.toString(16).padStart(2, '0')}`);
+        console.error(`MSP timeout: cmd=0x${cmd.toString(16).padStart(2, '0')}`);
         return null;
     }
     if (resp.isError) {
         const statusName = MSP_STATUS_NAME[resp.payload[0]] || 'UNKNOWN';
-        console.error(`MSP 错误: cmd=0x${resp.cmd.toString(16).padStart(2, '0')} status=${statusName}`);
+        console.error(`MSP error: cmd=0x${resp.cmd.toString(16).padStart(2, '0')} status=${statusName}`);
         return null;
     }
 
-    // 固件错误帧与成功帧共用 '>' 方向字节，失败与否只能看 payload 里的状态码。
-    // 不判这一层，固件拒绝写入（INVALID_ID / INVALID_DATA / FLASH_ERROR）会被当成成功。
     const statusIndex = MSP_STATUS_INDEX[cmd];
     if (statusIndex !== undefined) {
         const status = resp.payload[statusIndex];
         if (status !== 0) {
             const statusName = MSP_STATUS_NAME[status] || 'UNKNOWN';
-            console.error(`MSP 拒绝: cmd=0x${cmd.toString(16).padStart(2, '0')} status=${statusName}(${status})`);
+            console.error(`MSP rejected: cmd=0x${cmd.toString(16).padStart(2, '0')} status=${statusName}(${status})`);
             return null;
         }
     }
@@ -240,7 +256,10 @@ async function readAllConfigs() {
 
     // 组 13/14 与 0x1C 表达的是同一份状态，但组 14 是"当前套的权威名称"：
     // 若本次没有读到组 14（老固件），用 0x1C 的结果补齐 model.profileName。
-    if (!model.profileName) model.profileName = model.profileNames[model.activeProfile] || DEFAULT_PROFILE_NAMES[0];
+    if (!model.profileName) {
+        const defs = getDefaultProfileNames();
+        model.profileName = model.profileNames[model.activeProfile] || defs[0];
+    }
     model.profileNames[model.activeProfile] = model.profileName;
 
     dirty.clear();
@@ -266,7 +285,7 @@ function parseGamepadSettings(data) {
     // 固件 GamepadSettings = { u16 deadzone_left; u16 deadzone_right;
     //                          u8 invert_mask; u8 debounce_ms; }（6 字节小端）
     if (!data || data.length < 6) {
-        console.warn(`gamepad_settings 负载长度异常（${data ? data.length : 0} 字节，期望 6），回落到默认 ${DEADZONE_DEFAULT}/${DEADZONE_DEFAULT}/0/${DEBOUNCE_DEFAULT_MS}`);
+        console.warn(`gamepad_settings payload length mismatch (${data ? data.length : 0} bytes, expected 6)`);
         model.deadzoneLeft = DEADZONE_DEFAULT;
         model.deadzoneRight = DEADZONE_DEFAULT;
         model.invertMask = 0;
@@ -286,7 +305,7 @@ function parsePollingRate(data) {
 // 组 4：26 × uint32 小端位掩码；长度不足或单项含非法位时回落到默认/过滤非法位
 function parseButtonMap(data) {
     if (!data || data.length < BUTTON_MAP_BYTES) {
-        console.warn(`button_map 负载长度异常（${data ? data.length : 0} 字节，期望 ${BUTTON_MAP_BYTES}），回落到出厂默认映射`);
+        console.warn(`button_map payload length mismatch (${data ? data.length : 0} bytes, expected ${BUTTON_MAP_BYTES})`);
         model.buttonMap = [...DEFAULT_BUTTON_MASKS];
         return;
     }
@@ -362,7 +381,8 @@ function decodeUtf8Name(bytes, fallbackName) {
  * @returns {number[]} 32 字节
  */
 function encodeProfileMetaBytes(nameStr) {
-    const fallback = DEFAULT_PROFILE_NAMES[model.activeProfile] || DEFAULT_PROFILE_NAMES[0];
+    const defs = getDefaultProfileNames();
+    const fallback = defs[model.activeProfile] || defs[0];
 
     // 先剔除控制字符（含 \u0000）：名称若以 0x00 开头，固件 validate_profile_meta()
     //  会因 name[0] == 0 直接拒收；这些字符也无法在输入框里正常显示。
@@ -398,7 +418,7 @@ function utf8ByteLength(nameStr) {
 // 组 13：系统全局 [active_profile, shortcut_switch_enable, reserved0, reserved1]
 function parseSystemGlobal(data) {
     if (!data || data.length < 4) {
-        console.warn(`system_global 负载长度异常（${data ? data.length : 0} 字节，期望 4），保持当前状态`);
+        console.warn(`system_global payload length mismatch (${data ? data.length : 0} bytes, expected 4)`);
         return;
     }
     const active = data[0];
@@ -408,9 +428,10 @@ function parseSystemGlobal(data) {
 
 // 组 14：当前激活配置的名称（32 字节定长）
 function parseProfileMeta(data) {
+    const defs = getDefaultProfileNames();
     const name = decodeUtf8Name(
         (data || []).slice(0, PROFILE_NAME_BYTES),
-        DEFAULT_PROFILE_NAMES[model.activeProfile] || DEFAULT_PROFILE_NAMES[0],
+        defs[model.activeProfile] || defs[0],
     );
     model.profileName = name;
     model.profileNames[model.activeProfile] = name;
@@ -419,7 +440,7 @@ function parseProfileMeta(data) {
 // 组 15：当前激活配置的高级运行时策略 [jit_enable, 0, 0, 0]
 function parseProfileAdvanced(data) {
     if (!data || data.length < 4) {
-        console.warn(`profile_advanced 负载长度异常（${data ? data.length : 0} 字节，期望 4），按默认关闭处理`);
+        console.warn(`profile_advanced payload length mismatch (${data ? data.length : 0} bytes, expected 4)`);
         model.jitEnable = false;
         return;
     }
@@ -442,11 +463,12 @@ async function readProfiles() {
     model.shortcutEnable = p[2] !== 0;
 
     // p[1] 是固件的 CONFIG_PROFILE_COUNT：比本端少的话只覆盖它给出的前几套
+    const defs = getDefaultProfileNames();
     const count = Math.min(PROFILE_COUNT, p[1] || PROFILE_COUNT);
     for (let i = 0; i < count; i++) {
         const off = 3 + i * PROFILE_NAME_BYTES;
         if (p.length < off + PROFILE_NAME_BYTES) break;
-        model.profileNames[i] = decodeUtf8Name(p.slice(off, off + PROFILE_NAME_BYTES), DEFAULT_PROFILE_NAMES[i]);
+        model.profileNames[i] = decodeUtf8Name(p.slice(off, off + PROFILE_NAME_BYTES), defs[i]);
     }
 
     model.profileName = model.profileNames[model.activeProfile];
@@ -455,9 +477,10 @@ async function readProfiles() {
 
 /** 顶部下拉框的 <option> 列表（当前激活项 selected） */
 function profileOptionsHtml() {
+    const defs = getDefaultProfileNames();
     let html = '';
     for (let i = 0; i < PROFILE_COUNT; i++) {
-        const name = model.profileNames[i] || DEFAULT_PROFILE_NAMES[i];
+        const name = model.profileNames[i] || defs[i];
         const selected = (i === model.activeProfile) ? ' selected' : '';
         html += `<option value="${i}"${selected}>${i + 1}: ${escapeHtml(name)}</option>`;
     }
@@ -483,7 +506,7 @@ function parseMacroSlot(data, slotIdx) {
     if (slotIdx < 0 || slotIdx >= MACRO_SLOT_COUNT) return;
 
     if (!data || data.length < MACRO_SLOT_BYTES) {
-        console.warn(`macro_slot[${slotIdx}] 负载长度异常（${data ? data.length : 0} 字节，期望 ${MACRO_SLOT_BYTES}），回落到默认空槽位`);
+        console.warn(`macro_slot[${slotIdx}] payload length mismatch (${data ? data.length : 0} bytes, expected ${MACRO_SLOT_BYTES})`);
         model.macros[slotIdx] = createDefaultMacroSlots()[slotIdx];
         return;
     }
@@ -624,7 +647,7 @@ function markDirty(groupId) {
 
 function updateDirtyHint() {
     if (dirtyHintRef) {
-        dirtyHintRef.textContent = dirty.size > 0 ? '有未保存修改' : '';
+        dirtyHintRef.textContent = dirty.size > 0 ? t('config.dirtyHint') : '';
     }
 }
 
@@ -633,38 +656,35 @@ function updateDirtyHint() {
  * @returns {number[]} 本次保存的配置组 id 列表
  */
 async function saveAll() {
-    if (!connected) throw new Error('未连接设备');
-    if (dirty.size === 0) throw new Error('没有需要保存的修改');
+    if (!connected) throw new Error(t('config.errNotConnected'));
+    if (dirty.size === 0) throw new Error(t('config.errNothingToSave'));
 
     const savedGroups = [...dirty];
 
     if (dirty.has(GROUP_JOYSTICK_CALIB)) {
         const ok = await mspRequest(MSP_CMD.CONFIG_SET, [GROUP_JOYSTICK_CALIB, ...buildCalibBytes()]);
-        if (!ok) throw new Error('写入摇杆校准失败');
+        if (!ok) throw new Error(t('config.errWriteCalib'));
     }
     if (dirty.has(GROUP_GAMEPAD_SETTINGS)) {
         const ok = await mspRequest(MSP_CMD.CONFIG_SET, [GROUP_GAMEPAD_SETTINGS, ...buildGamepadSettingsBytes()]);
-        if (!ok) throw new Error('写入摇杆设置失败');
+        if (!ok) throw new Error(t('config.errWriteSettings'));
     }
     if (dirty.has(GROUP_POLLING_RATE)) {
         const ok = await mspRequest(MSP_CMD.CONFIG_SET, [GROUP_POLLING_RATE, model.pollRate]);
-        if (!ok) throw new Error('写入回报率失败');
+        if (!ok) throw new Error(t('config.errWritePollRate'));
     }
     if (dirty.has(GROUP_BUTTON_MAP)) {
         const ok = await mspRequest(MSP_CMD.CONFIG_SET, [GROUP_BUTTON_MAP, ...buildButtonMapBytes()]);
-        if (!ok) throw new Error('写入按键映射失败');
+        if (!ok) throw new Error(t('config.errWriteButtonMap'));
     }
 
-    // 宏槽位（组 5~12）：只写有修改的槽位，每帧载荷 1 + 236 = 237 字节。
-    // 宏保存后立即生效（播放引擎每帧读 RAM 里的槽位），不必提示重启。
     for (let slot = 0; slot < MACRO_SLOT_COUNT; slot++) {
         const groupId = MACRO_GROUP_BASE + slot;
         if (!dirty.has(groupId)) continue;
         const ok = await mspRequest(MSP_CMD.CONFIG_SET, [groupId, ...buildMacroSlotBytes(model.macros[slot])]);
-        if (!ok) throw new Error(`写入宏 ${slot + 1} 失败`);
+        if (!ok) throw new Error(t('config.errWriteMacro', { n: slot + 1 }));
     }
 
-    // 全局层（组 13）：激活配置号 + 盲切开关。4 字节，reserved 必须补 0。
     if (dirty.has(CONFIG_GROUP_SYSTEM_GLOBAL)) {
         const payload = [
             CONFIG_GROUP_SYSTEM_GLOBAL,
@@ -674,16 +694,14 @@ async function saveAll() {
             0,
         ];
         const ok = await mspRequest(MSP_CMD.CONFIG_SET, payload);
-        if (!ok) throw new Error('写入全局系统设置失败');
+        if (!ok) throw new Error(t('config.errWriteSystemGlobal'));
     }
 
-    // 独立配置层（组 14）：当前套的 32 字节定长名称（按 UTF-8 字节截断到 <= 31B）
     if (dirty.has(CONFIG_GROUP_PROFILE_META)) {
         const ok = await mspRequest(MSP_CMD.CONFIG_SET, [CONFIG_GROUP_PROFILE_META, ...encodeProfileMetaBytes(model.profileName)]);
-        if (!ok) throw new Error('写入配置名称失败');
+        if (!ok) throw new Error(t('config.errWriteProfileName'));
     }
 
-    // 独立配置层（组 15）：当前套的 JIT 晚装填开关。4 字节，reserved 必须补 0。
     if (dirty.has(CONFIG_GROUP_PROFILE_ADVANCED)) {
         const payload = [
             CONFIG_GROUP_PROFILE_ADVANCED,
@@ -693,13 +711,12 @@ async function saveAll() {
             0,
         ];
         const ok = await mspRequest(MSP_CMD.CONFIG_SET, payload);
-        if (!ok) throw new Error('写入极速晚装填（JIT）设置失败');
+        if (!ok) throw new Error(t('config.errWriteJit'));
     }
 
     const okSave = await mspRequest(MSP_CMD.CONFIG_SAVE);
-    if (!okSave) throw new Error('保存到 Flash 失败');
+    if (!okSave) throw new Error(t('config.errSaveFlash'));
 
-    // 名称已落盘 → 顶部下拉框与槽位卡片立即跟上（不必等下一次 readAllConfigs）
     model.profileNames[model.activeProfile] = model.profileName;
 
     dirty.clear();
@@ -707,21 +724,14 @@ async function saveAll() {
     return savedGroups;
 }
 
-/**
- * 重启设备（参考 ds4_configurator：MSP_CMD_REBOOT + 魔术字 0x52）
- * 部分配置（如回报率）在固件启动时才生效，重启后即可生效。
- */
 async function rebootDevice() {
-    if (!connected) throw new Error('未连接设备');
+    if (!connected) throw new Error(t('config.errNotConnected'));
 
     const ok = await mspRequest(MSP_CMD.REBOOT, [MSP_REBOOT_MAGIC], 1200);
-    // 若命令发出后设备已立即断开重启（!serial.connected），视为重启成功，不误报发送失败；
-    // 仅当串口仍处于连接态且超时/被固件拒绝时才抛错。
     if (!ok && serial.connected) {
-        throw new Error('重启命令发送失败');
+        throw new Error(t('config.errRebootSend'));
     }
 
-    // 设备即将重启，USB 会断开，主动清理连接状态
     connected = false;
     try { await serial.close(); } catch (e) {}
     rerenderIfActive();
@@ -774,15 +784,15 @@ async function switchProfile(targetIdx) {
     //--- 1) 未保存改动保护
     if (dirty.size > 0) {
         const confirmed = await showConfirm(
-            '切换配置',
-            '当前配置有未保存修改，是否先保存到主板再切换？\n\n选择「取消」将中止切换；若强行切换，这些修改会丢失。'
+            t('config.switchProfileTitle'),
+            t('config.switchProfileConfirm')
         );
         if (!confirmed) return;
 
         try {
             await saveAll();
         } catch (err) {
-            await showMessage('保存失败', err.message || String(err));
+            await showMessage(t('config.saveFailedTitle'), err.message || String(err));
             return;
         }
     }
@@ -791,8 +801,8 @@ async function switchProfile(targetIdx) {
     const ok = await readProfileIntoRam(target);
     if (!ok) {
         await showMessage(
-            '切换失败',
-            '设备未响应切换命令，或激活配置号写入 Flash 失败。\n\n请确认设备处于配置（CDC）模式后重试。'
+            t('config.switchFailedTitle'),
+            t('config.switchFailedMsg')
         );
         rerenderIfActive();
         return;
@@ -816,7 +826,7 @@ function formatSerialPortLabel(port) {
             return `USB ${vid}:${pid}`;
         }
     } catch (e) {}
-    return '串口';
+    return t('config.portSerial');
 }
 
 async function openAuthorizedSerialPort(port, baudRate = 115200) {
@@ -825,7 +835,7 @@ async function openAuthorizedSerialPort(port, baudRate = 115200) {
     serial.writer = port.writable.getWriter();
     serial.connected = true;
     serial._onDisconnectEvent = () => {
-        console.log('USB 设备物理断开');
+        console.log(t('serial.usbDisconnected'));
         serial.connected = false;
         if (serial.onDisconnect) serial.onDisconnect();
     };
@@ -859,27 +869,26 @@ async function handleConnect() {
     const btn = document.getElementById('config-btn-connect');
     const switchBtn = document.getElementById('config-btn-switch-cdc');
     try {
-        if (btn) { btn.disabled = true; btn.textContent = '连接中...'; }
+        if (btn) { btn.disabled = true; btn.textContent = t('config.btnConnecting'); }
         if (switchBtn) switchBtn.disabled = true;
 
         await serial.open(115200);
         const ok = await finishSerialHandshake();
         if (!ok) {
             await showMessage(
-                '通信失败',
-                '连接成功但设备无响应。\n\n请确认设备已进入配置（CDC）模式：可点击「切入配置模式 (免拔插)」，或按住手柄 Share 按键再插线（或按 RST）后再连接。'
+                t('config.commFailedTitle'),
+                t('config.commFailedMsg')
             );
             rerenderIfActive();
             return;
         }
     } catch (err) {
         if (err && err.name === 'NotFoundError') {
-            // 用户取消选择串口
             return;
         }
         connected = false;
         try { await serial.close(); } catch (e) {}
-        await showMessage('连接失败', err.message || String(err));
+        await showMessage(t('config.connectFailedTitle'), err.message || String(err));
     } finally {
         rerenderIfActive();
     }
@@ -890,14 +899,12 @@ async function handleSwitchToCdc() {
     const switchBtn = document.getElementById('config-btn-switch-cdc');
     try {
         if (btn) btn.disabled = true;
-        if (switchBtn) { switchBtn.disabled = true; switchBtn.textContent = '切换中...'; }
+        if (switchBtn) { switchBtn.disabled = true; switchBtn.textContent = t('config.btnSwitching'); }
 
         await switchGamepadToCdc();
 
-        // 等待 CH32V307 软重启并重新枚举为 CDC（VID 0x0331 / PID 0x0001）
         await new Promise(resolve => setTimeout(resolve, 1800));
 
-        // 若用户此前已授权过 CDC 串口，自动免弹窗重连
         let cdcPort = null;
         if ('serial' in navigator) {
             try {
@@ -912,7 +919,7 @@ async function handleSwitchToCdc() {
         }
 
         if (cdcPort) {
-            if (switchBtn) switchBtn.textContent = '自动连接中...';
+            if (switchBtn) switchBtn.textContent = t('config.btnAutoConnecting');
             try {
                 await openAuthorizedSerialPort(cdcPort, 115200);
                 const ok = await finishSerialHandshake();
@@ -924,15 +931,14 @@ async function handleSwitchToCdc() {
         }
 
         await showMessage(
-            '已切入配置模式',
-            '手柄已切入配置模式，请点击右上角「连接」选择对应串口（下次起将自动重连）。'
+            t('config.switchedToCdcTitle'),
+            t('config.switchedToCdcMsg')
         );
     } catch (err) {
         if (err && err.name === 'NotFoundError') {
-            // 用户取消选择手柄
             return;
         }
-        await showMessage('切换失败', err.message || String(err));
+        await showMessage(t('config.switchFailedTitle'), err.message || String(err));
     } finally {
         rerenderIfActive();
     }
@@ -940,6 +946,7 @@ async function handleSwitchToCdc() {
 
 async function handleDisconnect() {
     stopMacroRecording();
+    stopJoystickLive();
     connected = false;
     try { await serial.close(); } catch (e) {}
     rerenderIfActive();
@@ -947,16 +954,17 @@ async function handleDisconnect() {
 
 function rerenderIfActive() {
     if (containerRef && containerRef.isConnected) {
-        renderConfigPage(containerRef);
+        renderConfigPage(containerRef, { preserveState: true });
     }
 }
 
 //--------------------------------------------------------------------+
 // 渲染
 //--------------------------------------------------------------------+
-export function renderConfigPage(container) {
-    // 页面重绘前先停掉宏录制轮询，避免旧 DOM 被替换后仍在后台发 0x1B
+export function renderConfigPage(container, { preserveState = false } = {}) {
+    // 页面重绘前先停掉宏录制与摇杆实时轮询，避免旧 DOM 被替换后仍在后台发包
     stopMacroRecording();
+    stopJoystickLive();
 
     containerRef = container;
     container.innerHTML = '';
@@ -970,22 +978,20 @@ export function renderConfigPage(container) {
     // Tab 栏
     const tabs = connected
         ? [
-            { key: 'buttons', label: '按键' },
-            { key: 'joystick', label: '摇杆' },
-            { key: 'trigger', label: '扳机' },
-            { key: 'macro', label: '宏' },
-            { key: 'board', label: '主板' },
+            { key: 'buttons', label: t('config.tabButtons') },
+            { key: 'joystick', label: t('config.tabJoystick') },
+            { key: 'trigger', label: t('config.tabTrigger') },
+            { key: 'macro', label: t('config.tabMacro') },
+            { key: 'board', label: t('config.tabBoard') },
         ]
         : [];
 
-    // Tab 栏右侧：已连接时放"配置切换下拉框 + 断开"，未连接时放"切入配置模式 (免拔插) + 连接"
-    //   .tab-right 是 renderTabBar() 的现成插槽，样式上不会挤压左侧 Tab 项
     const rightHtml = connected
-        ? `<select class="profile-select" id="header-profile-select" title="切换配置槽位（切换后自动重读该套配置）">${profileOptionsHtml()}</select>`
-          + '<button class="btn-disconnect" id="config-btn-disconnect">断开</button>'
+        ? `<select class="profile-select" id="header-profile-select" title="${escapeHtml(t('config.profileSelectTitle'))}">${profileOptionsHtml()}</select>`
+          + `<button class="btn-disconnect" id="config-btn-disconnect">${escapeHtml(t('config.btnDisconnect'))}</button>`
         : '<div class="connect-actions">'
-          + '<button class="btn-connect-secondary" id="config-btn-switch-cdc">切入配置模式 (免拔插)</button>'
-          + '<button class="btn-connect" id="config-btn-connect">连接</button>'
+          + `<button class="btn-connect-secondary" id="config-btn-switch-cdc">${escapeHtml(t('config.btnSwitchCdc'))}</button>`
+          + `<button class="btn-connect" id="config-btn-connect">${escapeHtml(t('config.btnConnect'))}</button>`
           + '</div>';
 
     const bar = renderTabBar(tabs, currentTab, (key) => {
@@ -1034,11 +1040,11 @@ function renderContent(contentEl) {
     if (!connected) {
         contentEl.innerHTML = `
             <div class="guide-card">
-                <h3>配置指南</h3>
+                <h3>${escapeHtml(t('config.guideTitle'))}</h3>
                 <ol>
-                    <li><b>方式一（免拔插一键切换，推荐）</b>：手柄处于正常游戏模式时，点击右上角 <b>切入配置模式 (免拔插)</b>，手柄将自动重启进入配置模式（已授权过串口时将自动重连）；调参完毕后点击「重启设备」即自动回到游戏模式</li>
-                    <li><b>方式二（按住 Share 插线进入）</b>：按住手柄的 <b>Share</b> 按键（触摸板左上边的按键），再插入 USB 线（或者按 <b>RST</b> 按键），然后点击右上角 <b>连接</b></li>
-                    <li>请先确保主板已烧录支持该功能的最新固件，并使用 Chrome / Edge 浏览器访问</li>
+                    <li>${t('config.guideStep1')}</li>
+                    <li>${t('config.guideStep2')}</li>
+                    <li>${t('config.guideStep3')}</li>
                 </ol>
             </div>
         `;
@@ -1084,7 +1090,9 @@ function buildStatusBar() {
     dot.className = `status-dot ${connected ? 'connected' : 'disconnected'}`;
 
     const text = document.createElement('span');
-    text.textContent = connected ? `${model.port} · 固件 ${model.device.fw}` : '未连接';
+    text.textContent = connected
+        ? t('config.statusConnected', { port: model.port || t('config.portSerial'), fw: model.device.fw })
+        : t('config.portDisconnected');
 
     info.appendChild(dot);
     info.appendChild(text);
@@ -1095,46 +1103,46 @@ function buildStatusBar() {
     if (connected && model.device.variant !== '-') {
         const deviceInfo = document.createElement('span');
         deviceInfo.className = 'status-chip';
-        deviceInfo.textContent = `设备: ${model.device.variant}`;
+        deviceInfo.textContent = t('config.statusDevice', { variant: model.device.variant });
         right.appendChild(deviceInfo);
     }
 
     const version = document.createElement('span');
     version.className = 'status-chip';
-    version.textContent = `配置器 ${APP_VERSION}`;
+    version.textContent = t('config.statusAppVersion', { version: APP_VERSION });
     right.appendChild(version);
 
     if (connected) {
         const dirtyHint = document.createElement('span');
         dirtyHint.style.cssText = 'font-size:12px;color:var(--warning);';
         dirtyHintRef = dirtyHint;
+        updateDirtyHint();
 
         const saveBtn = document.createElement('button');
         saveBtn.className = 'btn-primary';
-        saveBtn.textContent = '保存';
+        saveBtn.textContent = t('config.btnSave');
         saveBtnRef = saveBtn;
         saveBtn.addEventListener('click', async () => {
+            setConfigBusy(true);
             saveBtn.disabled = true;
-            saveBtn.textContent = '保存中...';
+            saveBtn.textContent = t('config.btnSaving');
             try {
                 const savedGroups = await saveAll();
-                // 若本次保存包含回报率，提示需重启生效
                 const needReboot = savedGroups.includes(GROUP_POLLING_RATE);
                 await showMessage(
-                    '保存成功',
-                    '配置已写入固件 Flash。' + (needReboot
-                        ? '\n\n提示：回报率需设备重新上电后生效，可在主板页点击 [重启设备]。'
-                        : '')
+                    t('config.saveSuccessTitle'),
+                    t('config.saveSuccessMsg') + (needReboot ? t('config.saveRebootTip') : '')
                 );
             } catch (err) {
-                if (err && err.message === '没有需要保存的修改') {
-                    await showMessage('提示', '没有需要保存的修改。');
+                if (err && err.message === t('config.errNothingToSave')) {
+                    await showMessage(t('config.noticeTitle'), t('config.noChangesMsg'));
                 } else {
-                    await showMessage('保存失败', err.message || String(err));
+                    await showMessage(t('config.saveFailedTitle'), err.message || String(err));
                 }
             } finally {
+                setConfigBusy(false);
                 saveBtn.disabled = false;
-                saveBtn.textContent = '保存';
+                saveBtn.textContent = t('config.btnSave');
             }
         });
 
@@ -1208,7 +1216,7 @@ function snapshotCurrentProfile() {
 /** [导出当前配置] → `<配置名>_<YYYY-MM-DD>.json` */
 async function handleExportSingle() {
     if (!connected) {
-        await showMessage('未连接', '请先连接主板后再导出配置。');
+        await showMessage(t('config.notConnectedTitle'), t('config.connectBeforeExport'));
         return;
     }
 
@@ -1227,21 +1235,21 @@ async function handleExportSingle() {
  */
 async function handleExportFullBackup() {
     if (!connected) {
-        await showMessage('未连接', '请先连接主板后再备份。');
+        await showMessage(t('config.notConnectedTitle'), t('config.connectBeforeBackup'));
         return;
     }
 
     if (dirty.size > 0) {
         const confirmed = await showConfirm(
-            '全板完整备份',
-            '当前配置有未保存修改，全板备份将从主板读取最新已保存数据，是否先保存当前修改？'
+            t('config.fullBackupTitle'),
+            t('config.fullBackupDirtyConfirm')
         );
         if (!confirmed) return;
 
         try {
             await saveAll();
         } catch (err) {
-            await showMessage('保存失败', err.message || String(err));
+            await showMessage(t('config.saveFailedTitle'), err.message || String(err));
             return;
         }
     }
@@ -1253,6 +1261,7 @@ async function handleExportFullBackup() {
 
     let restoreFailed = false;
 
+    setConfigBusy(true);
     try {
         for (let i = 0; i < PROFILE_COUNT; i++) {
             if (i === originSlot) continue;
@@ -1264,6 +1273,7 @@ async function handleExportFullBackup() {
         }
     } finally {
         restoreFailed = !(await readProfileIntoRam(originSlot));
+        setConfigBusy(false);
         rerenderIfActive();
     }
 
@@ -1272,18 +1282,21 @@ async function handleExportFullBackup() {
 
     if (restoreFailed) {
         await showMessage(
-            '备份已下载，但未切回原配置',
-            '全板备份文件已下载，但切回原配置槽位失败。\n\n请断开后重新连接设备，确认当前处于目标配置。'
+            t('config.backupSwitchBackFailedTitle'),
+            t('config.backupSwitchBackFailedMsg')
         );
     } else if (out.data && Array.isArray(out.data.warnings) && out.data.warnings.length) {
-        await showMessage('全板备份已完成', `已下载 ${out.filename}\n\n${out.data.warnings.join('\n')}`);
+        await showMessage(
+            t('config.backupDoneTitle'),
+            t('config.backupDoneMsg', { filename: out.filename }) + `\n\n${out.data.warnings.join('\n')}`
+        );
     }
 }
 
 /** [导入配置文件...]：选文件 → 解析 → 打开选择性导入弹窗 */
 function handleImportFile() {
     if (!connected) {
-        showMessage('未连接', '请先连接主板后再导入配置。');
+        showMessage(t('config.notConnectedTitle'), t('config.connectBeforeImport'));
         return;
     }
 
@@ -1302,13 +1315,13 @@ function handleImportFile() {
             const inspected = inspectImportJson(text);
 
             if (!inspected.ok) {
-                await showMessage('导入失败', inspected.error || '文件格式无法识别');
+                await showMessage(t('config.importFailedTitle'), inspected.error || t('config.importUnrecognized'));
                 return;
             }
 
             openImportModal(inspected);
         } catch (err) {
-            await showMessage('导入失败', err.message || String(err));
+            await showMessage(t('config.importFailedTitle'), err.message || String(err));
         }
     });
 
@@ -1343,7 +1356,9 @@ function buildImportModules(inspected, sourceSlot) {
             modules.push({
                 key: 'shortcut',
                 groupId: CONFIG_GROUP_SYSTEM_GLOBAL,
-                label: `手柄快捷键盲切开关（${g.shortcutEnable ? '开启' : '关闭'}）`,
+                label: t('config.importBlindSwitch', {
+                    state: g.shortcutEnable ? t('config.stateOn') : t('config.stateOff'),
+                }),
                 checked: true,
                 apply: () => { model.shortcutEnable = !!g.shortcutEnable; },
             });
@@ -1353,7 +1368,9 @@ function buildImportModules(inspected, sourceSlot) {
             modules.push({
                 key: 'pollRate',
                 groupId: GROUP_POLLING_RATE,
-                label: `USB 回报率设置（${POLL_RATE_NAMES[hw.pollRate] || `档位 ${hw.pollRate}`}）`,
+                label: t('config.importPollRate', {
+                    rate: POLL_RATE_NAMES[hw.pollRate] || t('config.pollRateLevel', { n: hw.pollRate }),
+                }),
                 checked: true,
                 apply: () => { model.pollRate = hw.pollRate; },
             });
@@ -1363,10 +1380,10 @@ function buildImportModules(inspected, sourceSlot) {
             modules.push({
                 key: 'calib',
                 groupId: GROUP_JOYSTICK_CALIB,
-                label: '摇杆硬件中心与极限校准',
+                label: t('config.importCalib'),
                 // 默认不勾：不同主板的电位器零点/极限都不一样，照搬别人主板的校准会让摇杆偏移
                 checked: false,
-                note: '警告：不同主板电位器零点不同，除非恢复到原同一块主板，否则请勿勾选',
+                note: t('config.importCalibWarn'),
                 apply: () => { model.calib = cloneCalib(hw.calib); },
             });
         }
@@ -1379,7 +1396,7 @@ function buildImportModules(inspected, sourceSlot) {
             modules.push({
                 key: `macro:${m.slotIndex}`,
                 groupId: MACRO_GROUP_BASE + m.slotIndex,
-                label: `宏 ${m.slotIndex + 1}：${m.summary}`,
+                label: t('config.importMacroItem', { index: m.slotIndex + 1, summary: m.summary }),
                 checked: true,
                 apply: () => { model.macros[m.slotIndex] = cloneMacroSlot(m.slot); },
             });
@@ -1394,7 +1411,7 @@ function buildImportModules(inspected, sourceSlot) {
     modules.push({
         key: 'meta',
         groupId: CONFIG_GROUP_PROFILE_META,
-        label: `配置名称（${profile.name}）`,
+        label: t('config.importProfileName', { name: profile.name }),
         checked: true,
         apply: () => {
             model.profileName = profile.name;
@@ -1405,7 +1422,7 @@ function buildImportModules(inspected, sourceSlot) {
     modules.push({
         key: 'settings',
         groupId: GROUP_GAMEPAD_SETTINGS,
-        label: '摇杆死区、轴反转与按键消抖',
+        label: t('config.importStickSettings'),
         checked: true,
         apply: () => {
             const s = profile.gamepadSettings;
@@ -1419,7 +1436,9 @@ function buildImportModules(inspected, sourceSlot) {
     modules.push({
         key: 'advanced',
         groupId: CONFIG_GROUP_PROFILE_ADVANCED,
-        label: `极速晚装填 JIT（${profile.jitEnable ? '开启' : '关闭'}）`,
+        label: t('config.importJit', {
+            state: profile.jitEnable ? t('config.stateOn') : t('config.stateOff'),
+        }),
         checked: true,
         apply: () => {
             model.jitEnable = !!profile.jitEnable;
@@ -1429,7 +1448,7 @@ function buildImportModules(inspected, sourceSlot) {
     modules.push({
         key: 'buttons',
         groupId: GROUP_BUTTON_MAP,
-        label: '26 路按键映射表',
+        label: t('config.importButtonMap'),
         checked: true,
         apply: () => { model.buttonMap = [...profile.buttonMap]; },
     });
@@ -1439,7 +1458,7 @@ function buildImportModules(inspected, sourceSlot) {
         modules.push({
             key: `macro:${m.slotIndex}`,
             groupId: MACRO_GROUP_BASE + m.slotIndex,
-            label: `宏 ${m.slotIndex + 1}：${m.summary}`,
+            label: t('config.importMacroItem', { index: m.slotIndex + 1, summary: m.summary }),
             checked: true,
             apply: () => { model.macros[m.slotIndex] = cloneMacroSlot(m.slot); },
         });
@@ -1458,9 +1477,9 @@ function buildImportModules(inspected, sourceSlot) {
  */
 function openImportModal(inspected) {
     const KIND_LABEL = {
-        single_profile: '单套配置',
-        full_backup: '全板完整备份',
-        macros_fragment: '独立宏片段',
+        single_profile: t('config.kindSingle'),
+        full_backup: t('config.kindFull'),
+        macros_fragment: t('config.kindMacro'),
     };
 
     const state = {
@@ -1477,7 +1496,6 @@ function openImportModal(inspected) {
     modal.className = 'import-modal';
     overlay.appendChild(modal);
 
-    //---- 头部：标题 + 识别徽章 + 关闭
     const head = document.createElement('div');
     head.className = 'import-head';
 
@@ -1485,11 +1503,11 @@ function openImportModal(inspected) {
     titleBox.className = 'import-title-box';
 
     const title = document.createElement('h3');
-    title.textContent = '导入配置';
+    title.textContent = t('config.importModalTitle');
 
     const badge = document.createElement('span');
     badge.className = 'import-badge';
-    badge.textContent = KIND_LABEL[inspected.kind] || '未知格式';
+    badge.textContent = KIND_LABEL[inspected.kind] || t('config.kindUnknown');
 
     titleBox.appendChild(title);
     titleBox.appendChild(badge);
@@ -1498,19 +1516,18 @@ function openImportModal(inspected) {
     closeBtn.type = 'button';
     closeBtn.className = 'import-close';
     closeBtn.textContent = '×';
-    closeBtn.title = '关闭';
+    closeBtn.title = t('config.close');
 
     head.appendChild(titleBox);
     head.appendChild(closeBtn);
     modal.appendChild(head);
 
-    //---- 解析告警（折叠，默认收起）
     if (inspected.warnings && inspected.warnings.length) {
         const warn = document.createElement('details');
         warn.className = 'import-warn';
 
         const summary = document.createElement('summary');
-        summary.textContent = `解析告警（${inspected.warnings.length} 条，点击展开）`;
+        summary.textContent = t('config.importWarningsSummary', { count: inspected.warnings.length });
         warn.appendChild(summary);
 
         const ul = document.createElement('ul');
@@ -1523,19 +1540,17 @@ function openImportModal(inspected) {
         modal.appendChild(warn);
     }
 
-    //---- 主体（随源槽位切换重建）
     const body = document.createElement('div');
     body.className = 'import-body';
     modal.appendChild(body);
 
-    //---- 底部操作栏
     const foot = document.createElement('div');
     foot.className = 'import-foot';
 
     const toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
     toggleBtn.className = 'btn';
-    toggleBtn.textContent = '全选 / 取消全选';
+    toggleBtn.textContent = t('config.toggleSelectAll');
 
     const rightBox = document.createElement('div');
     rightBox.className = 'import-foot-right';
@@ -1543,12 +1558,12 @@ function openImportModal(inspected) {
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
     cancelBtn.className = 'btn';
-    cancelBtn.textContent = '取消';
+    cancelBtn.textContent = t('common.cancel');
 
     const applyBtn = document.createElement('button');
     applyBtn.type = 'button';
     applyBtn.className = 'btn-primary';
-    applyBtn.textContent = '应用到当前配置';
+    applyBtn.textContent = t('config.applyToCurrent');
 
     rightBox.appendChild(cancelBtn);
     rightBox.appendChild(applyBtn);
@@ -1578,16 +1593,17 @@ function openImportModal(inspected) {
 
             const slotLabel = document.createElement('span');
             slotLabel.className = 'import-slot-label';
-            slotLabel.textContent = '选择源配置槽位';
+            slotLabel.textContent = t('config.selectSourceSlot');
 
             const select = document.createElement('select');
             select.className = 'import-slot-select';
 
+            const defs = getDefaultProfileNames();
             for (let i = 0; i < PROFILE_COUNT; i++) {
                 const p = inspected.profiles[i];
                 const opt = document.createElement('option');
                 opt.value = String(i);
-                opt.textContent = `${i + 1}: ${p ? p.name : DEFAULT_PROFILE_NAMES[i]}`;
+                opt.textContent = `${i + 1}: ${p ? p.name : defs[i]}`;
                 if (i === state.sourceSlot) opt.selected = true;
                 select.appendChild(opt);
             }
@@ -1609,8 +1625,8 @@ function openImportModal(inspected) {
             const empty = document.createElement('p');
             empty.className = 'placeholder-text';
             empty.textContent = (inspected.kind === 'macros_fragment')
-                ? '这个片段里没有可导入的有效宏。'
-                : '这个文件里没有可导入的配置项。';
+                ? t('config.noImportableMacros')
+                : t('config.noImportableItems');
             list.appendChild(empty);
         }
 
@@ -1660,7 +1676,7 @@ function openImportModal(inspected) {
         const picked = modules.filter((m) => state.checked.get(m.key) !== false);
 
         if (!picked.length) {
-            await showMessage('未选择任何项目', '请至少勾选一项后再应用。');
+            await showMessage(t('config.nothingSelectedTitle'), t('config.nothingSelectedMsg'));
             return;
         }
 
@@ -1674,8 +1690,8 @@ function openImportModal(inspected) {
         rerenderIfActive();
 
         await showMessage(
-            '已应用',
-            '已应用勾选的配置项，请点击页面底部 [保存] 按钮写入主板 Flash。'
+            t('config.appliedTitle'),
+            t('config.appliedMsg')
         );
     });
 
@@ -1696,7 +1712,7 @@ function openImportModal(inspected) {
 function buildImportExportCard() {
     const card = document.createElement('div');
     card.className = 'section-card';
-    card.innerHTML = '<h3>配置导入与导出</h3>';
+    card.innerHTML = `<h3>${escapeHtml(t('config.ioCardTitle'))}</h3>`;
 
     const row = document.createElement('div');
     row.className = 'import-actions';
@@ -1710,15 +1726,14 @@ function buildImportExportCard() {
         return btn;
     };
 
-    row.appendChild(mk('导出当前配置', 'btn', handleExportSingle));
-    row.appendChild(mk('全板完整备份', 'btn', handleExportFullBackup));
-    row.appendChild(mk('导入配置文件...', 'btn-primary', handleImportFile));
+    row.appendChild(mk(t('config.btnExportSingle'), 'btn', handleExportSingle));
+    row.appendChild(mk(t('config.btnExportFull'), 'btn', handleExportFullBackup));
+    row.appendChild(mk(t('config.btnImportFile'), 'btn-primary', handleImportFile));
     card.appendChild(row);
 
     const hint = document.createElement('p');
     hint.className = 'placeholder-text';
-    hint.textContent = '「导出当前配置」只包含当前激活的那一套；「全板完整备份」会逐套切换读取（过程中请勿操作手柄），'
-        + '完成后自动切回原配置。导入只写入本页内存，勾选后仍需点击页面底部 [保存] 才会写入主板 Flash。';
+    hint.textContent = t('config.ioHint');
     card.appendChild(hint);
 
     return card;
@@ -1735,9 +1750,10 @@ function buildImportExportCard() {
  *   - 手柄快捷键盲切总开关：写组 13 的 shortcut_switch_enable
  */
 function buildProfileCard() {
+    const defaultNames = getDefaultProfileNames();
     const card = document.createElement('div');
     card.className = 'section-card';
-    card.innerHTML = '<h3>配置与快捷键</h3>';
+    card.innerHTML = `<h3>${escapeHtml(t('config.profilesCardTitle'))}</h3>`;
 
     //--- 1) 槽位切换
     const grid = document.createElement('div');
@@ -1750,11 +1766,11 @@ function buildProfileCard() {
 
         const idxEl = document.createElement('span');
         idxEl.className = 'profile-slot-index';
-        idxEl.textContent = `配置 ${i + 1}`;
+        idxEl.textContent = t('profileIo.defaultProfile', { n: i + 1 });
 
         const nameEl = document.createElement('span');
         nameEl.className = 'profile-slot-name';
-        nameEl.textContent = model.profileNames[i] || DEFAULT_PROFILE_NAMES[i];
+        nameEl.textContent = model.profileNames[i] || defaultNames[i];
 
         btn.appendChild(idxEl);
         btn.appendChild(nameEl);
@@ -1773,7 +1789,7 @@ function buildProfileCard() {
 
     const nameLabel = document.createElement('span');
     nameLabel.className = 'config-label';
-    nameLabel.textContent = '当前配置名称';
+    nameLabel.textContent = t('config.profileNameLabel');
     nameRow.appendChild(nameLabel);
 
     const nameInputBox = document.createElement('div');
@@ -1783,7 +1799,7 @@ function buildProfileCard() {
     nameInput.type = 'text';
     nameInput.className = 'profile-name-input';
     nameInput.value = model.profileName;
-    nameInput.placeholder = `最多 ${PROFILE_NAME_MAX_BYTES} 字节（约 10 个汉字）`;
+    nameInput.placeholder = t('config.profileNamePlaceholder', { max: PROFILE_NAME_MAX_BYTES });
     nameInput.spellcheck = false;
 
     const nameCount = document.createElement('span');
@@ -1791,7 +1807,7 @@ function buildProfileCard() {
 
     const updateNameCount = () => {
         const bytes = utf8ByteLength(nameInput.value);
-        nameCount.textContent = `${bytes} / ${PROFILE_NAME_MAX_BYTES} 字节`;
+        nameCount.textContent = t('config.profileNameBytes', { bytes, max: PROFILE_NAME_MAX_BYTES });
         nameCount.classList.toggle('over', bytes > PROFILE_NAME_MAX_BYTES);
     };
 
@@ -1801,13 +1817,10 @@ function buildProfileCard() {
         updateNameCount();
     });
 
-    // 失焦时按"UTF-8 字节安全截断"规整一次：
-    //   用户可能输入超长文本，直接在保存时静默截断会造成"看到的 ≠ 存下的"，
-    //   这里立刻把输入框改成真正会被写进 Flash 的内容。
     nameInput.addEventListener('blur', () => {
         const normalized = decodeUtf8Name(
             encodeProfileMetaBytes(model.profileName),
-            DEFAULT_PROFILE_NAMES[model.activeProfile] || DEFAULT_PROFILE_NAMES[0],
+            defaultNames[model.activeProfile] || defaultNames[0],
         );
         if (normalized !== model.profileName) {
             model.profileName = normalized;
@@ -1826,8 +1839,7 @@ function buildProfileCard() {
 
     const nameHint = document.createElement('p');
     nameHint.className = 'placeholder-text';
-    nameHint.textContent = '名称按 UTF-8 字节定长存储（最多 31 字节 + 结尾 0），修改后点击底边栏 [保存] 写入当前配置；'
-        + '顶部下拉框与槽位卡片会立即同步显示。';
+    nameHint.textContent = t('config.profileNameHint');
     card.appendChild(nameHint);
 
     //--- 3) 当前配置独立的极速晚装填（JIT）开关（组 15）
@@ -1836,7 +1848,7 @@ function buildProfileCard() {
 
     const jitLabel = document.createElement('span');
     jitLabel.className = 'config-label';
-    jitLabel.textContent = '极速晚装填 (JIT)';
+    jitLabel.textContent = t('config.jitLabel');
     jitRow.appendChild(jitLabel);
 
     const jitInputBox = document.createElement('div');
@@ -1851,11 +1863,11 @@ function buildProfileCard() {
 
     const jitText = document.createElement('span');
     jitText.className = 'profile-switch-text';
-    jitText.textContent = jitInput.checked ? '已开启（极速模式）' : '已关闭（兼容模式）';
+    jitText.textContent = jitInput.checked ? t('config.jitOn') : t('config.jitOff');
 
     jitInput.addEventListener('change', () => {
         model.jitEnable = jitInput.checked;
-        jitText.textContent = jitInput.checked ? '已开启（极速模式）' : '已关闭（兼容模式）';
+        jitText.textContent = jitInput.checked ? t('config.jitOn') : t('config.jitOff');
         markDirty(CONFIG_GROUP_PROFILE_ADVANCED);
     });
 
@@ -1867,8 +1879,7 @@ function buildProfileCard() {
 
     const jitHint = document.createElement('p');
     jitHint.className = 'placeholder-text';
-    jitHint.textContent = '仅作用于当前配置槽位（默认关闭）。开启后启用数字 PLL 踩点晚装填以压低采样到发包的端到端延迟；'
-        + '若接老旧扩展坞/主机出现兼容异常可关闭退回兼容模式，切换配置即时生效。';
+    jitHint.textContent = t('config.jitHint');
     card.appendChild(jitHint);
 
     //--- 4) 手柄快捷键盲切总开关
@@ -1877,7 +1888,7 @@ function buildProfileCard() {
 
     const swLabel = document.createElement('span');
     swLabel.className = 'config-label';
-    swLabel.textContent = '手柄快捷键盲切';
+    swLabel.textContent = t('config.shortcutLabel');
     swRow.appendChild(swLabel);
 
     const swInputBox = document.createElement('div');
@@ -1892,11 +1903,11 @@ function buildProfileCard() {
 
     const swText = document.createElement('span');
     swText.className = 'profile-switch-text';
-    swText.textContent = swInput.checked ? '已开启' : '已关闭';
+    swText.textContent = swInput.checked ? t('config.shortcutOn') : t('config.shortcutOff');
 
     swInput.addEventListener('change', () => {
         model.shortcutEnable = swInput.checked;
-        swText.textContent = swInput.checked ? '已开启' : '已关闭';
+        swText.textContent = swInput.checked ? t('config.shortcutOn') : t('config.shortcutOff');
         markDirty(CONFIG_GROUP_SYSTEM_GLOBAL);
     });
 
@@ -1908,8 +1919,7 @@ function buildProfileCard() {
 
     const swHint = document.createElement('p');
     swHint.className = 'placeholder-text';
-    swHint.textContent = '开启后，在游戏模式下长按 Share + △ / □ / ○ / × 满 3 秒可盲切至配置 1 / 2 / 3 / 4'
-        + '（切换后自动写入主板记忆，下次上电沿用）。';
+    swHint.textContent = t('config.shortcutHint');
     card.appendChild(swHint);
 
     return card;
@@ -1927,7 +1937,7 @@ function renderBoardTab(contentEl) {
     // 回报率设置
     const rateCard = document.createElement('div');
     rateCard.className = 'section-card';
-    rateCard.innerHTML = '<h3>回报率设置</h3>';
+    rateCard.innerHTML = `<h3>${escapeHtml(t('config.rateCardTitle'))}</h3>`;
     contentEl.appendChild(rateCard);
 
     const rateRow = document.createElement('div');
@@ -1935,7 +1945,7 @@ function renderBoardTab(contentEl) {
 
     const rateLabel = document.createElement('span');
     rateLabel.className = 'config-label';
-    rateLabel.textContent = '回报率';
+    rateLabel.textContent = t('config.rateLabel');
     rateRow.appendChild(rateLabel);
 
     const rateInput = document.createElement('div');
@@ -1959,53 +1969,52 @@ function renderBoardTab(contentEl) {
     rateRow.appendChild(rateInput);
     rateCard.appendChild(rateRow);
 
-    // 提示：修改回报率后由底边栏 [保存] 写入，重启后生效
     const rateHint = document.createElement('p');
     rateHint.className = 'placeholder-text';
-    rateHint.textContent = '修改回报率后，点击底边栏 [保存] 写入固件；写入后需设备重新上电（重启）后生效。';
+    rateHint.textContent = t('config.rateHint');
     rateCard.appendChild(rateHint);
 
     // 设备信息
     const infoCard = document.createElement('div');
     infoCard.className = 'section-card';
-    infoCard.innerHTML = '<h3>设备信息</h3>';
+    infoCard.innerHTML = `<h3>${escapeHtml(t('config.infoCardTitle'))}</h3>`;
     contentEl.appendChild(infoCard);
 
-    infoCard.appendChild(infoRow('设备类型', model.device.variant || '-'));
-    infoCard.appendChild(infoRow('API 版本', model.device.api || '-'));
-    infoCard.appendChild(infoRow('固件版本', model.device.fw || '-'));
+    infoCard.appendChild(infoRow(t('config.infoVariant'), model.device.variant || '-'));
+    infoCard.appendChild(infoRow(t('config.infoApi'), model.device.api || '-'));
+    infoCard.appendChild(infoRow(t('config.infoFw'), model.device.fw || '-'));
 
     // 设备操作（重启）
     const opsCard = document.createElement('div');
     opsCard.className = 'section-card';
-    opsCard.innerHTML = '<h3>设备操作</h3>';
+    opsCard.innerHTML = `<h3>${escapeHtml(t('config.opsCardTitle'))}</h3>`;
     contentEl.appendChild(opsCard);
 
     const opsRow = document.createElement('div');
     opsRow.className = 'config-row';
     const opsLabel = document.createElement('span');
     opsLabel.className = 'config-label';
-    opsLabel.textContent = '重启设备';
+    opsLabel.textContent = t('config.btnReboot');
     opsRow.appendChild(opsLabel);
 
     const opsInput = document.createElement('div');
     opsInput.className = 'config-input';
     const rebootBtn = document.createElement('button');
     rebootBtn.className = 'btn-primary';
-    rebootBtn.textContent = '重启设备';
+    rebootBtn.textContent = t('config.btnReboot');
     rebootBtn.addEventListener('click', async () => {
-        const confirmed = await showConfirm('重启设备', '确定要重启设备吗？重启后需要重新连接。');
+        const confirmed = await showConfirm(t('config.rebootConfirmTitle'), t('config.rebootConfirmMsg'));
         if (!confirmed) return;
         rebootBtn.disabled = true;
-        rebootBtn.textContent = '重启中...';
+        rebootBtn.textContent = t('config.btnRebooting');
         try {
             await rebootDevice();
-            await showMessage('已重启', '设备已重启并回到游戏模式。如需再次配置，等待约 2 秒后直接点击右上角「切入配置模式 (免拔插)」即可（或按住 Share 重插）。');
+            await showMessage(t('config.rebootedTitle'), t('config.rebootedMsg'));
         } catch (err) {
-            await showMessage('重启失败', err.message || String(err));
+            await showMessage(t('config.rebootFailedTitle'), err.message || String(err));
         } finally {
             rebootBtn.disabled = false;
-            rebootBtn.textContent = '重启设备';
+            rebootBtn.textContent = t('config.btnReboot');
         }
     });
 

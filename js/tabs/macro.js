@@ -130,7 +130,7 @@ function clampInt(value, min, max, fallback = min) {
 /** 物理键短名：'十字键上 (UP)' → '十字键上'，'扩展键 BTN1' → 'BTN1' */
 function shortPhysName(name) {
     const cut = String(name).split(/[（(]/)[0].trim();
-    return cut.replace(/^(?:扩展键|Ext)\s*/i, '') || cut;
+    return cut.replace(/^(?:\u6269\u5c55\u952e|Ext)\s*/i, '') || cut;
 }
 
 export function isMacroRecording() {

@@ -4,6 +4,7 @@
  */
 
 import { onLangChange, t, toggleLang } from '../i18n/index.js';
+import { isConfigBusy } from '../pages/config.js';
 import { isFlashBusy } from '../pages/flash.js';
 
 const THEME_STORAGE_KEY = 'ds4-theme';
@@ -113,7 +114,7 @@ export function initTheme() {
  */
 function syncLangSwitchBtn(btn) {
     if (!btn) return;
-    const busy = isFlashBusy();
+    const busy = isFlashBusy() || isConfigBusy();
     btn.textContent = t('lang.toggleText');
     btn.disabled = busy;
     btn.setAttribute('aria-label', t('lang.toggleLabel'));
@@ -128,7 +129,7 @@ export function initLangSwitch() {
     if (!btn) return;
     syncLangSwitchBtn(btn);
     btn.addEventListener('click', () => {
-        if (isFlashBusy()) return;
+        if (isFlashBusy() || isConfigBusy()) return;
         toggleLang();
     });
     onLangChange(() => syncLangSwitchBtn(btn));
