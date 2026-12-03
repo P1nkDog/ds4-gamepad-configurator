@@ -11,7 +11,7 @@ import { renderTabBar, setActiveTab } from '../components/tabs.js';
 import { showConfirm, showMessage } from '../components/dialog.js';
 import { parseFirmware, readFirmwareFile } from '../format.js';
 
-const APP_VERSION = 'v0.1.0';
+const FLASHER_VERSION = 'v0.2.0';
 const WCH_ISP_VENDOR_IDS = [0x4348, 0x1a86];
 const WCH_ISP_PRODUCT_ID = 0x55e0;
 const ALLOWED_FIRMWARE_EXTS = ['.bin', '.hex', '.ihex', '.elf'];
@@ -778,8 +778,13 @@ export function renderFlashPage(container) {
         ]
         : [];
 
+    const busyAttr = isBusy ? ' disabled' : '';
     const rightHtml = connected
-        ? '<button class="btn-disconnect" id="flash-btn-disconnect">断开连接</button>'
+        ? `<div class="connect-actions">
+            <button type="button" class="btn" id="btn-verify"${busyAttr}>仅校验</button>
+            <button type="button" class="btn-primary" id="btn-flash"${busyAttr}>烧录</button>
+            <button type="button" class="btn-disconnect" id="flash-btn-disconnect"${busyAttr}>断开连接</button>
+        </div>`
         : `<div class="connect-actions">
             <button class="btn-connect-secondary" id="flash-btn-reconnect"${hasPairedUsbDevice ? '' : ' hidden'}>一键重连</button>
             <button class="btn-connect" id="flash-btn-connect">连接</button>
@@ -815,6 +820,14 @@ export function renderFlashPage(container) {
 
     const disconnectBtn = document.getElementById('flash-btn-disconnect');
     if (disconnectBtn) disconnectBtn.addEventListener('click', handleDisconnect);
+
+    const verifyBtn = document.getElementById('btn-verify');
+    if (verifyBtn) verifyBtn.addEventListener('click', handleVerify);
+
+    const flashBtn = document.getElementById('btn-flash');
+    if (flashBtn) flashBtn.addEventListener('click', handleFlash);
+
+    syncBusyControls();
 
     if (!connected) {
         probePairedUsbDevice();
@@ -1475,7 +1488,7 @@ function logChipDiagnostics(info, title = '芯片诊断信息') {
     }
 
     const ua = typeof navigator !== 'undefined' && navigator?.userAgent ? ` / ${navigator.userAgent}` : '';
-    appendLog(`环境: 配置器 ${APP_VERSION}${ua}`);
+    appendLog(`环境: 烧录器 ${FLASHER_VERSION}${ua}`);
     appendLog('--------------------');
 }
 
@@ -1667,26 +1680,8 @@ function buildStatusBar() {
 
     const version = document.createElement('span');
     version.className = 'status-chip';
-    version.textContent = `配置器 ${APP_VERSION}`;
+    version.textContent = `烧录器 ${FLASHER_VERSION}`;
     right.appendChild(version);
-
-    if (connected) {
-        const verifyBtn = document.createElement('button');
-        verifyBtn.className = 'btn';
-        verifyBtn.id = 'btn-verify';
-        verifyBtn.textContent = '仅校验';
-        verifyBtn.disabled = isBusy;
-        verifyBtn.addEventListener('click', handleVerify);
-        right.appendChild(verifyBtn);
-
-        const flashBtn = document.createElement('button');
-        flashBtn.className = 'btn-primary';
-        flashBtn.id = 'btn-flash';
-        flashBtn.textContent = '烧录';
-        flashBtn.disabled = isBusy;
-        flashBtn.addEventListener('click', handleFlash);
-        right.appendChild(flashBtn);
-    }
 
     bar.appendChild(info);
     bar.appendChild(right);
