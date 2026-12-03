@@ -562,6 +562,9 @@ function buildDeviceOpsHtml() {
             </div>
             <div class="device-ops-actions">
                 <button type="button" class="btn btn-danger-outline" id="btn-erase-all">全片擦除</button>
+                <button type="button" class="btn btn-warning-outline" id="btn-unprotect">解除保护</button>
+                <button type="button" class="btn" id="btn-reset-config">重置配置</button>
+                <button type="button" class="btn" id="btn-reset-chip">重启设备</button>
             </div>
         </div>
     `;
@@ -570,6 +573,16 @@ function buildDeviceOpsHtml() {
 function bindDeviceOps() {
     const eraseBtn = document.getElementById('btn-erase-all');
     if (eraseBtn) eraseBtn.addEventListener('click', handleEraseAll);
+
+    const unprotectBtn = document.getElementById('btn-unprotect');
+    if (unprotectBtn) unprotectBtn.addEventListener('click', handleUnprotect);
+
+    const resetConfigBtn = document.getElementById('btn-reset-config');
+    if (resetConfigBtn) resetConfigBtn.addEventListener('click', handleResetConfig);
+
+    const resetChipBtn = document.getElementById('btn-reset-chip');
+    if (resetChipBtn) resetChipBtn.addEventListener('click', handleResetChip);
+
     syncBusyControls();
 }
 
@@ -614,6 +627,126 @@ async function handleEraseAll() {
     } finally {
         setBusy(false);
         if (eraseBtn) eraseBtn.textContent = '全片擦除';
+    }
+}
+
+async function handleUnprotect() {
+    if (isBusy) return;
+    if (!connected || !flasher) {
+        await showMessage('提示', '请先连接设备');
+        return;
+    }
+
+    const confirmed = await showConfirm(
+        '确认解除代码读保护',
+        '将向芯片写入解除读保护（RDPR / WPR）选项字节。\n\n注意：解除保护后芯片将自动重启并断开当前连接，确认继续吗？'
+    );
+    if (!confirmed) return;
+
+    const btn = document.getElementById('btn-unprotect');
+    const statusEl = document.getElementById('flash-status');
+    let ok = false;
+
+    setBusy(true);
+    try {
+        if (btn) btn.textContent = '解除中...';
+        if (statusEl) statusEl.textContent = '状态: 解除保护中';
+
+        lastPhase = '';
+        lastMilestone = -1;
+        await flasher.unprotect(true);
+
+        if (statusEl) statusEl.textContent = '状态: 已解除保护';
+        appendLog('已解除代码读保护，设备正在重启');
+        ok = true;
+    } catch (err) {
+        if (statusEl) statusEl.textContent = '状态: 解除保护失败';
+        appendLog(`解除保护失败: ${err.message || err}`, true);
+        await showMessage('解除保护失败', err && err.message ? err.message : String(err));
+    } finally {
+        setBusy(false);
+        if (btn) btn.textContent = '解除保护';
+    }
+
+    if (ok) {
+        await handleDisconnect();
+        await showMessage('解除保护完成', '芯片代码读保护已解除并自动重启，如需继续烧录请重新连接。');
+    }
+}
+
+async function handleResetConfig() {
+    if (isBusy) return;
+    if (!connected || !flasher) {
+        await showMessage('提示', '请先连接设备');
+        return;
+    }
+
+    const confirmed = await showConfirm(
+        '确认重置配置（选项字节）',
+        '将把芯片选项字节恢复为出厂默认值，并在完成后重新读取刷新芯片硬件状态，确认继续吗？'
+    );
+    if (!confirmed) return;
+
+    const btn = document.getElementById('btn-reset-config');
+    const statusEl = document.getElementById('flash-status');
+
+    setBusy(true);
+    try {
+        if (btn) btn.textContent = '重置中...';
+        if (statusEl) statusEl.textContent = '状态: 重置选项字节中';
+
+        await flasher.resetConfig();
+        appendLog('选项字节已恢复出厂默认值，正在重新读取配置...');
+
+        chipInfo = await flasher.connect();
+        appendLog('芯片配置已刷新');
+        if (statusEl) statusEl.textContent = '状态: 配置已重置';
+        rerenderIfActive();
+        await showMessage('重置配置完成', '选项字节已恢复为芯片出厂默认值，硬件状态已同步刷新。');
+    } catch (err) {
+        if (statusEl) statusEl.textContent = '状态: 重置配置失败';
+        appendLog(`重置配置失败: ${err.message || err}`, true);
+        await showMessage('重置配置失败', err && err.message ? err.message : String(err));
+    } finally {
+        setBusy(false);
+        const curBtn = document.getElementById('btn-reset-config');
+        if (curBtn) curBtn.textContent = '重置配置';
+    }
+}
+
+async function handleResetChip() {
+    if (isBusy) return;
+    if (!connected || !flasher) {
+        await showMessage('提示', '请先连接设备');
+        return;
+    }
+
+    const btn = document.getElementById('btn-reset-chip');
+    const statusEl = document.getElementById('flash-status');
+    let ok = false;
+
+    setBusy(true);
+    try {
+        if (btn) btn.textContent = '重启中...';
+        if (statusEl) statusEl.textContent = '状态: 正在重启设备';
+
+        lastPhase = '';
+        lastMilestone = -1;
+        await flasher.reset(1);
+
+        appendLog('已发送重启指令，设备正在退出 Bootloader');
+        ok = true;
+    } catch (err) {
+        if (statusEl) statusEl.textContent = '状态: 重启失败';
+        appendLog(`重启设备失败: ${err.message || err}`, true);
+        await showMessage('重启设备失败', err && err.message ? err.message : String(err));
+    } finally {
+        setBusy(false);
+        if (btn) btn.textContent = '重启设备';
+    }
+
+    if (ok) {
+        await handleDisconnect();
     }
 }
 

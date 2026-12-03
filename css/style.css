@@ -852,6 +852,18 @@ body {
   border-color: var(--danger);
 }
 
+.btn-warning-outline {
+  color: var(--warning);
+  border-color: rgba(255, 159, 10, 0.45);
+  background: rgba(255, 159, 10, 0.06);
+}
+
+.btn-warning-outline:hover:not(:disabled) {
+  color: #fff;
+  background: var(--warning);
+  border-color: var(--warning);
+}
+
 /* ============================================================
    卡片 / 指南
    ============================================================ */
