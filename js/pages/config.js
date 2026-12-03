@@ -13,6 +13,7 @@
  * - 修改后点击 [保存] 写入固件（CONFIG_SET + CONFIG_SAVE）
  */
 
+import { t } from '../i18n/index.js';
 import { serial } from '../serial.js';
 import { switchGamepadToCdc } from '../cdc_switch.js';
 import { msp, MSP_CMD, MSP_STATUS_NAME } from '../msp.js';
@@ -48,7 +49,6 @@ import {
     inspectImportJson,
     getDefaultProfileNames,
 } from '../profile_io.js';
-import { t } from '../i18n/index.js';
 
 const GROUP_POLLING_RATE = 3;
 const GROUP_BUTTON_MAP = 4;
@@ -139,7 +139,7 @@ const model = {
     // 多配置状态（组 13 / 14 + 0x1C 概览）
     activeProfile: 0,                 // 当前激活配置 0~3
     shortcutEnable: true,             // 手柄快捷键盲切总开关（默认开启）
-    profileNames: getDefaultProfileNames(), // 4 套配置名（0x1C 与组 14 共同维护）
+    profileNames: [...getDefaultProfileNames()], // 4 套配置名（0x1C 与组 14 共同维护）
     profileName: getDefaultProfileNames()[0],    // 当前激活配置的编辑态名称（对应组 14）
     jitEnable: false,                         // 当前激活配置的极速晚装填开关（对应组 15，默认关闭）
     port: '',
@@ -147,26 +147,28 @@ const model = {
 };
 
 let connected = false;
-let configBusy = false;
 let currentTab = 'buttons';
 let containerRef = null;
 let saveBtnRef = null;
 let dirtyHintRef = null;
+let configBusy = false;
 const dirty = new Set();
 
 export function isConfigBusy() {
     return configBusy || isMacroRecording();
 }
 
-function setConfigBusy(busy) {
-    configBusy = Boolean(busy);
-    if (typeof document === 'undefined') return;
+function syncConfigLangLock() {
     const langBtn = document.getElementById('lang-switch-btn');
-    if (langBtn) {
-        const locked = isConfigBusy();
-        langBtn.disabled = locked;
-        langBtn.setAttribute('title', locked ? t('lang.busyLockedTitle') : t('lang.toggleTitle'));
-    }
+    if (!langBtn) return;
+    const busy = isConfigBusy();
+    langBtn.disabled = busy;
+    langBtn.setAttribute('title', busy ? t('lang.busyLockedTitle') : t('lang.toggleTitle'));
+}
+
+function setConfigBusy(busy) {
+    configBusy = !!busy;
+    syncConfigLangLock();
 }
 
 //--------------------------------------------------------------------+
@@ -184,6 +186,8 @@ async function mspRequest(cmd, data = [], timeoutMs = 2000) {
         return null;
     }
 
+    // 固件错误帧与成功帧共用 '>' 方向字节，失败与否只能看 payload 里的状态码。
+    // 不判这一层，固件拒绝写入（INVALID_ID / INVALID_DATA / FLASH_ERROR）会被当成成功。
     const statusIndex = MSP_STATUS_INDEX[cmd];
     if (statusIndex !== undefined) {
         const status = resp.payload[statusIndex];
@@ -285,7 +289,7 @@ function parseGamepadSettings(data) {
     // 固件 GamepadSettings = { u16 deadzone_left; u16 deadzone_right;
     //                          u8 invert_mask; u8 debounce_ms; }（6 字节小端）
     if (!data || data.length < 6) {
-        console.warn(`gamepad_settings payload length mismatch (${data ? data.length : 0} bytes, expected 6)`);
+        console.warn(`gamepad_settings payload length mismatch (${data ? data.length : 0} bytes, expected 6), fallback to defaults ${DEADZONE_DEFAULT}/${DEADZONE_DEFAULT}/0/${DEBOUNCE_DEFAULT_MS}`);
         model.deadzoneLeft = DEADZONE_DEFAULT;
         model.deadzoneRight = DEADZONE_DEFAULT;
         model.invertMask = 0;
@@ -305,7 +309,7 @@ function parsePollingRate(data) {
 // 组 4：26 × uint32 小端位掩码；长度不足或单项含非法位时回落到默认/过滤非法位
 function parseButtonMap(data) {
     if (!data || data.length < BUTTON_MAP_BYTES) {
-        console.warn(`button_map payload length mismatch (${data ? data.length : 0} bytes, expected ${BUTTON_MAP_BYTES})`);
+        console.warn(`button_map payload length mismatch (${data ? data.length : 0} bytes, expected ${BUTTON_MAP_BYTES}), fallback to factory defaults`);
         model.buttonMap = [...DEFAULT_BUTTON_MASKS];
         return;
     }
@@ -418,7 +422,7 @@ function utf8ByteLength(nameStr) {
 // 组 13：系统全局 [active_profile, shortcut_switch_enable, reserved0, reserved1]
 function parseSystemGlobal(data) {
     if (!data || data.length < 4) {
-        console.warn(`system_global payload length mismatch (${data ? data.length : 0} bytes, expected 4)`);
+        console.warn(`system_global payload length mismatch (${data ? data.length : 0} bytes, expected 4), keeping current state`);
         return;
     }
     const active = data[0];
@@ -440,7 +444,7 @@ function parseProfileMeta(data) {
 // 组 15：当前激活配置的高级运行时策略 [jit_enable, 0, 0, 0]
 function parseProfileAdvanced(data) {
     if (!data || data.length < 4) {
-        console.warn(`profile_advanced payload length mismatch (${data ? data.length : 0} bytes, expected 4)`);
+        console.warn(`profile_advanced payload length mismatch (${data ? data.length : 0} bytes, expected 4), defaulting to disabled`);
         model.jitEnable = false;
         return;
     }
@@ -506,7 +510,7 @@ function parseMacroSlot(data, slotIdx) {
     if (slotIdx < 0 || slotIdx >= MACRO_SLOT_COUNT) return;
 
     if (!data || data.length < MACRO_SLOT_BYTES) {
-        console.warn(`macro_slot[${slotIdx}] payload length mismatch (${data ? data.length : 0} bytes, expected ${MACRO_SLOT_BYTES})`);
+        console.warn(`macro_slot[${slotIdx}] payload length mismatch (${data ? data.length : 0} bytes, expected ${MACRO_SLOT_BYTES}), fallback to empty slot`);
         model.macros[slotIdx] = createDefaultMacroSlots()[slotIdx];
         return;
     }
@@ -678,6 +682,8 @@ async function saveAll() {
         if (!ok) throw new Error(t('config.errWriteButtonMap'));
     }
 
+    // 宏槽位（组 5~12）：只写有修改的槽位，每帧载荷 1 + 236 = 237 字节。
+    // 宏保存后立即生效（播放引擎每帧读 RAM 里的槽位），不必提示重启。
     for (let slot = 0; slot < MACRO_SLOT_COUNT; slot++) {
         const groupId = MACRO_GROUP_BASE + slot;
         if (!dirty.has(groupId)) continue;
@@ -685,6 +691,7 @@ async function saveAll() {
         if (!ok) throw new Error(t('config.errWriteMacro', { n: slot + 1 }));
     }
 
+    // 全局层（组 13）：激活配置号 + 盲切开关。4 字节，reserved 必须补 0。
     if (dirty.has(CONFIG_GROUP_SYSTEM_GLOBAL)) {
         const payload = [
             CONFIG_GROUP_SYSTEM_GLOBAL,
@@ -697,11 +704,13 @@ async function saveAll() {
         if (!ok) throw new Error(t('config.errWriteSystemGlobal'));
     }
 
+    // 独立配置层（组 14）：当前套的 32 字节定长名称（按 UTF-8 字节截断到 <= 31B）
     if (dirty.has(CONFIG_GROUP_PROFILE_META)) {
         const ok = await mspRequest(MSP_CMD.CONFIG_SET, [CONFIG_GROUP_PROFILE_META, ...encodeProfileMetaBytes(model.profileName)]);
         if (!ok) throw new Error(t('config.errWriteProfileName'));
     }
 
+    // 独立配置层（组 15）：当前套的 JIT 晚装填开关。4 字节，reserved 必须补 0。
     if (dirty.has(CONFIG_GROUP_PROFILE_ADVANCED)) {
         const payload = [
             CONFIG_GROUP_PROFILE_ADVANCED,
@@ -717,6 +726,7 @@ async function saveAll() {
     const okSave = await mspRequest(MSP_CMD.CONFIG_SAVE);
     if (!okSave) throw new Error(t('config.errSaveFlash'));
 
+    // 名称已落盘 → 顶部下拉框与槽位卡片立即跟上（不必等下一次 readAllConfigs）
     model.profileNames[model.activeProfile] = model.profileName;
 
     dirty.clear();
@@ -724,14 +734,21 @@ async function saveAll() {
     return savedGroups;
 }
 
+/**
+ * 重启设备（参考 ds4_configurator：MSP_CMD_REBOOT + 魔术字 0x52）
+ * 部分配置（如回报率）在固件启动时才生效，重启后即可生效。
+ */
 async function rebootDevice() {
     if (!connected) throw new Error(t('config.errNotConnected'));
 
     const ok = await mspRequest(MSP_CMD.REBOOT, [MSP_REBOOT_MAGIC], 1200);
+    // 若命令发出后设备已立即断开重启（!serial.connected），视为重启成功，不误报发送失败；
+    // 仅当串口仍处于连接态且超时/被固件拒绝时才抛错。
     if (!ok && serial.connected) {
         throw new Error(t('config.errRebootSend'));
     }
 
+    // 设备即将重启，USB 会断开，主动清理连接状态
     connected = false;
     try { await serial.close(); } catch (e) {}
     rerenderIfActive();
@@ -798,7 +815,13 @@ async function switchProfile(targetIdx) {
     }
 
     //--- 2) 发送切换命令 + 3) 整份重读
-    const ok = await readProfileIntoRam(target);
+    setConfigBusy(true);
+    let ok = false;
+    try {
+        ok = await readProfileIntoRam(target);
+    } finally {
+        setConfigBusy(false);
+    }
     if (!ok) {
         await showMessage(
             t('config.switchFailedTitle'),
@@ -812,10 +835,21 @@ async function switchProfile(targetIdx) {
 }
 
 //--------------------------------------------------------------------+
-// 连接 / 断开 / 免拔插一键切入 CDC
+// 连接 / 断开 / 单按钮智能连接（已授权直连 → WebHID 切模式 → 监控新串口 → 首次授权兜底）
 //--------------------------------------------------------------------+
 const CDC_USB_VID = 0x0331;
 const CDC_USB_PID = 0x0001;
+const CDC_PORT_WAIT_TIMEOUT_MS = 4000;
+const CDC_PORT_POLL_INTERVAL_MS = 250;
+
+function isCdcGamepadPort(port) {
+    try {
+        const info = port && port.getInfo ? port.getInfo() : null;
+        return !!(info && info.usbVendorId === CDC_USB_VID && info.usbProductId === CDC_USB_PID);
+    } catch (e) {
+        return false;
+    }
+}
 
 function formatSerialPortLabel(port) {
     try {
@@ -865,13 +899,101 @@ async function finishSerialHandshake() {
     return true;
 }
 
-async function handleConnect() {
-    const btn = document.getElementById('config-btn-connect');
-    const switchBtn = document.getElementById('config-btn-switch-cdc');
+async function tryConnectAuthorizedPort(port) {
+    if (!port) return false;
     try {
-        if (btn) { btn.disabled = true; btn.textContent = t('config.btnConnecting'); }
-        if (switchBtn) switchBtn.disabled = true;
+        await openAuthorizedSerialPort(port, 115200);
+        const ok = await finishSerialHandshake();
+        if (ok) return true;
+    } catch (e) {
+        // 打开失败或端口被占用，清理后交由后续阶段处理
+    }
+    connected = false;
+    try { await serial.close(); } catch (_) {}
+    return false;
+}
 
+/**
+ * 阶段 1：优先复用已授权且可用的 CDC 串口（匹配 VID/PID 的端口优先）
+ */
+async function tryConnectExistingAuthorizedPorts() {
+    if (!('serial' in navigator)) return false;
+    let ports = [];
+    try {
+        ports = await navigator.serial.getPorts();
+    } catch (e) {
+        return false;
+    }
+    if (!ports.length) return false;
+
+    const ordered = [
+        ...ports.filter(isCdcGamepadPort),
+        ...ports.filter((p) => !isCdcGamepadPort(p)),
+    ];
+
+    for (const port of ordered) {
+        if (await tryConnectAuthorizedPort(port)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * 阶段 3：监听 navigator.serial connect 事件并配合轮询，等待切模式后新出现的虚拟串口
+ */
+function waitForNewCdcSerialPort(existingPorts, timeoutMs = CDC_PORT_WAIT_TIMEOUT_MS) {
+    if (!('serial' in navigator)) return Promise.resolve(null);
+
+    return new Promise((resolve) => {
+        let settled = false;
+        let pollTimer = null;
+        let timeoutTimer = null;
+
+        const finish = (port) => {
+            if (settled) return;
+            settled = true;
+            if (pollTimer !== null) clearInterval(pollTimer);
+            if (timeoutTimer !== null) clearTimeout(timeoutTimer);
+            navigator.serial.removeEventListener('connect', onSerialConnect);
+            resolve(port || null);
+        };
+
+        const pickCandidate = (ports) => {
+            const added = ports.filter((p) => !existingPorts.has(p));
+            const addedCdc = added.find(isCdcGamepadPort);
+            if (addedCdc) return addedCdc;
+            if (added.length > 0) return added[0];
+            return null;
+        };
+
+        const onSerialConnect = (ev) => {
+            const port = ev && ev.target ? ev.target : null;
+            if (port && (isCdcGamepadPort(port) || !existingPorts.has(port))) {
+                finish(port);
+            }
+        };
+
+        navigator.serial.addEventListener('connect', onSerialConnect);
+
+        pollTimer = setInterval(async () => {
+            if (settled) return;
+            try {
+                const ports = await navigator.serial.getPorts();
+                const candidate = pickCandidate(ports);
+                if (candidate) {
+                    finish(candidate);
+                }
+            } catch (e) {}
+        }, CDC_PORT_POLL_INTERVAL_MS);
+
+        timeoutTimer = setTimeout(() => finish(null), timeoutMs);
+    });
+}
+
+async function connectViaManualPortRequest(setBtnText) {
+    setBtnText(t('config.btnConnecting'));
+    try {
         await serial.open(115200);
         const ok = await finishSerialHandshake();
         if (!ok) {
@@ -879,8 +1001,97 @@ async function handleConnect() {
                 t('config.commFailedTitle'),
                 t('config.commFailedMsg')
             );
-            rerenderIfActive();
+        }
+    } catch (err) {
+        if (err && err.name === 'NotFoundError') {
+            // 用户取消选择串口，静默返回
             return;
+        }
+        connected = false;
+        try { await serial.close(); } catch (e) {}
+        await showMessage(t('config.connectFailedTitle'), err.message || String(err));
+    }
+}
+
+async function handleConnect() {
+    const btn = document.getElementById('config-btn-connect');
+    const setBtnText = (text) => {
+        if (btn) btn.textContent = text;
+    };
+
+    try {
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = t('config.btnConnecting');
+        }
+
+        if (!('serial' in navigator)) {
+            throw new Error(t('config.browserNoSerial'));
+        }
+
+        // 阶段 1：优先尝试直连已授权且可用的 CDC 串口（已处于配置模式时免切模式、免弹窗）
+        if (await tryConnectExistingAuthorizedPorts()) {
+            return;
+        }
+
+        // 阶段 2：无可用已授权串口时，若支持 WebHID 则自动发 Feature 0xF0 切入配置模式
+        if ('hid' in navigator) {
+            let existingPorts = new Set();
+            try {
+                existingPorts = new Set(await navigator.serial.getPorts());
+            } catch (e) {}
+
+            setBtnText(t('config.btnSwitchingMode'));
+            let switched = false;
+            try {
+                await switchGamepadToCdc();
+                switched = true;
+            } catch (err) {
+                if (err && err.name === 'NotFoundError') {
+                    // 用户取消选择手柄，静默恢复按钮
+                    return;
+                }
+                const fallback = await showConfirm(
+                    t('config.autoSwitchFailedTitle'),
+                    t('config.autoSwitchFailedMsg', { err: err.message || String(err) })
+                );
+                if (fallback) {
+                    await connectViaManualPortRequest(setBtnText);
+                }
+                return;
+            }
+
+            // 阶段 3：自动监控新出现的虚拟串口并直连（超时 4000ms）
+            if (switched) {
+                setBtnText(t('config.btnWaitingSerial'));
+                const newPort = await waitForNewCdcSerialPort(existingPorts, CDC_PORT_WAIT_TIMEOUT_MS);
+                if (newPort) {
+                    setBtnText(t('config.btnAutoConnecting'));
+                    if (await tryConnectAuthorizedPort(newPort)) {
+                        return;
+                    }
+                }
+
+                // 阶段 4：超时仍无已授权串口（典型为首次使用），弹窗重建 User Gesture 引导授权串口
+                const confirmed = await showConfirm(
+                    t('config.authSerialTitle'),
+                    t('config.authSerialMsg')
+                );
+                if (!confirmed) {
+                    return;
+                }
+                await connectViaManualPortRequest(setBtnText);
+                return;
+            }
+        }
+
+        // 浏览器不支持 WebHID 时的手动兜底
+        const fallback = await showConfirm(
+            t('config.manualSerialTitle'),
+            t('config.manualSerialMsg')
+        );
+        if (fallback) {
+            await connectViaManualPortRequest(setBtnText);
         }
     } catch (err) {
         if (err && err.name === 'NotFoundError') {
@@ -894,62 +1105,66 @@ async function handleConnect() {
     }
 }
 
-async function handleSwitchToCdc() {
-    const btn = document.getElementById('config-btn-connect');
-    const switchBtn = document.getElementById('config-btn-switch-cdc');
+async function handleSave() {
+    const saveBtn = saveBtnRef || document.getElementById('config-btn-save');
+    if (!saveBtn || saveBtn.disabled) return;
+    saveBtn.disabled = true;
+    saveBtn.textContent = t('config.btnSaving');
+    setConfigBusy(true);
     try {
-        if (btn) btn.disabled = true;
-        if (switchBtn) { switchBtn.disabled = true; switchBtn.textContent = t('config.btnSwitching'); }
-
-        await switchGamepadToCdc();
-
-        await new Promise(resolve => setTimeout(resolve, 1800));
-
-        let cdcPort = null;
-        if ('serial' in navigator) {
-            try {
-                const ports = await navigator.serial.getPorts();
-                cdcPort = ports.find((p) => {
-                    const info = p.getInfo ? p.getInfo() : null;
-                    return info && info.usbVendorId === CDC_USB_VID && info.usbProductId === CDC_USB_PID;
-                }) || null;
-            } catch (e) {
-                cdcPort = null;
-            }
-        }
-
-        if (cdcPort) {
-            if (switchBtn) switchBtn.textContent = t('config.btnAutoConnecting');
-            try {
-                await openAuthorizedSerialPort(cdcPort, 115200);
-                const ok = await finishSerialHandshake();
-                if (ok) return;
-            } catch (e) {
-                connected = false;
-                try { await serial.close(); } catch (_) {}
-            }
-        }
-
+        const savedGroups = await saveAll();
+        // 若本次保存包含回报率，提示需重启生效
+        const needReboot = savedGroups.includes(GROUP_POLLING_RATE);
         await showMessage(
-            t('config.switchedToCdcTitle'),
-            t('config.switchedToCdcMsg')
+            t('config.saveSuccessTitle'),
+            t('config.saveSuccessMsg') + (needReboot ? t('config.saveRebootTip') : '')
         );
     } catch (err) {
-        if (err && err.name === 'NotFoundError') {
-            return;
+        if (err && err.message === t('config.errNothingToSave')) {
+            await showMessage(t('config.noticeTitle'), t('config.noChangesMsg'));
+        } else {
+            await showMessage(t('config.saveFailedTitle'), err.message || String(err));
         }
-        await showMessage(t('config.switchFailedTitle'), err.message || String(err));
     } finally {
-        rerenderIfActive();
+        setConfigBusy(false);
+        saveBtn.disabled = false;
+        saveBtn.textContent = t('config.btnSave');
     }
 }
 
-async function handleDisconnect() {
+async function handleDisconnectAndReboot() {
+    if (dirty.size > 0) {
+        const confirmed = await showConfirm(
+            t('config.unsavedBeforeRebootTitle'),
+            t('config.unsavedBeforeRebootMsg')
+        );
+        if (!confirmed) return;
+    }
+
+    const disconnectBtn = document.getElementById('config-btn-disconnect');
+    const saveBtn = saveBtnRef || document.getElementById('config-btn-save');
+    if (disconnectBtn) {
+        disconnectBtn.disabled = true;
+        disconnectBtn.textContent = t('config.btnRebooting');
+    }
+    if (saveBtn) saveBtn.disabled = true;
+
     stopMacroRecording();
     stopJoystickLive();
-    connected = false;
-    try { await serial.close(); } catch (e) {}
-    rerenderIfActive();
+    setConfigBusy(true);
+    try {
+        await rebootDevice();
+    } catch (err) {
+        // 若重启指令失败，仍然提示用户并恢复按钮，不丢弃当前编辑状态
+        if (disconnectBtn) {
+            disconnectBtn.disabled = false;
+            disconnectBtn.textContent = t('config.btnDisconnectReboot');
+        }
+        if (saveBtn) saveBtn.disabled = false;
+        await showMessage(t('config.disconnectRebootFailedTitle'), err.message || String(err));
+    } finally {
+        setConfigBusy(false);
+    }
 }
 
 function rerenderIfActive() {
@@ -962,7 +1177,7 @@ function rerenderIfActive() {
 // 渲染
 //--------------------------------------------------------------------+
 export function renderConfigPage(container, { preserveState = false } = {}) {
-    // 页面重绘前先停掉宏录制与摇杆实时轮询，避免旧 DOM 被替换后仍在后台发包
+    // 页面重绘前先停掉宏录制与摇杆实时轮询，避免旧 DOM 被替换后仍在后台轮询
     stopMacroRecording();
     stopJoystickLive();
 
@@ -986,13 +1201,14 @@ export function renderConfigPage(container, { preserveState = false } = {}) {
         ]
         : [];
 
+    // Tab 栏右侧：已连接时放"配置切换下拉框 + 未保存提示 + 保存 + 断开并重启"，未连接时仅保留唯一的「连接」按钮
+    //   .tab-right 是 renderTabBar() 的现成插槽，样式上不会挤压左侧 Tab 项
     const rightHtml = connected
         ? `<select class="profile-select" id="header-profile-select" title="${escapeHtml(t('config.profileSelectTitle'))}">${profileOptionsHtml()}</select>`
-          + `<button class="btn-disconnect" id="config-btn-disconnect">${escapeHtml(t('config.btnDisconnect'))}</button>`
-        : '<div class="connect-actions">'
-          + `<button class="btn-connect-secondary" id="config-btn-switch-cdc">${escapeHtml(t('config.btnSwitchCdc'))}</button>`
-          + `<button class="btn-connect" id="config-btn-connect">${escapeHtml(t('config.btnConnect'))}</button>`
-          + '</div>';
+          + '<span id="config-dirty-hint" style="font-size:12px;color:var(--warning);white-space:nowrap;"></span>'
+          + `<button class="btn-primary" id="config-btn-save">${escapeHtml(t('config.btnSave'))}</button>`
+          + `<button class="btn-disconnect" id="config-btn-disconnect">${escapeHtml(t('config.btnDisconnectReboot'))}</button>`
+        : `<button class="btn-connect" id="config-btn-connect">${escapeHtml(t('config.btnConnect'))}</button>`;
 
     const bar = renderTabBar(tabs, currentTab, (key) => {
         currentTab = key;
@@ -1014,11 +1230,13 @@ export function renderConfigPage(container, { preserveState = false } = {}) {
     const connectBtn = document.getElementById('config-btn-connect');
     if (connectBtn) connectBtn.addEventListener('click', handleConnect);
 
-    const switchCdcBtn = document.getElementById('config-btn-switch-cdc');
-    if (switchCdcBtn) switchCdcBtn.addEventListener('click', handleSwitchToCdc);
+    dirtyHintRef = document.getElementById('config-dirty-hint');
+    saveBtnRef = document.getElementById('config-btn-save');
+    if (saveBtnRef) saveBtnRef.addEventListener('click', handleSave);
+    updateDirtyHint();
 
     const disconnectBtn = document.getElementById('config-btn-disconnect');
-    if (disconnectBtn) disconnectBtn.addEventListener('click', handleDisconnect);
+    if (disconnectBtn) disconnectBtn.addEventListener('click', handleDisconnectAndReboot);
 
     const profileSelect = document.getElementById('header-profile-select');
     if (profileSelect) {
@@ -1030,12 +1248,14 @@ export function renderConfigPage(container, { preserveState = false } = {}) {
         });
     }
 
+    syncConfigLangLock();
     renderContent(contentEl);
 }
 
 function renderContent(contentEl) {
-    // 任何一次内容重绘都会销毁宏页签的 DOM，先把 0x1B 轮询停掉
+    // 任何一次内容重绘都会销毁宏页签 / 摇杆页签的 DOM，先把后台轮询停掉
     stopMacroRecording();
+    stopJoystickLive();
 
     if (!connected) {
         contentEl.innerHTML = `
@@ -1046,8 +1266,20 @@ function renderContent(contentEl) {
                     <li>${t('config.guideStep2')}</li>
                     <li>${t('config.guideStep3')}</li>
                 </ol>
+                <div class="guide-note">
+                    ${escapeHtml(t('config.guideNotePrefix'))}<a href="#flash" id="guide-goto-flash" style="font-weight:600;">${escapeHtml(t('config.guideFlashLink'))}</a>${escapeHtml(t('config.guideNoteSuffix'))}
+                </div>
             </div>
         `;
+
+        const gotoFlash = contentEl.querySelector('#guide-goto-flash');
+        if (gotoFlash) {
+            gotoFlash.addEventListener('click', (e) => {
+                e.preventDefault();
+                const flashNavLabel = document.querySelector('#sidebar-nav label[for="nav-flash"]');
+                if (flashNavLabel) flashNavLabel.click();
+            });
+        }
         return;
     }
 
@@ -1079,6 +1311,12 @@ function renderContent(contentEl) {
     }
 }
 
+function formatFirmwareChipVersion(fw) {
+    const raw = String(fw || '').trim();
+    if (!raw || raw === '-') return '';
+    return raw.startsWith('V') ? `v${raw.slice(1)}` : raw;
+}
+
 function buildStatusBar() {
     const bar = document.createElement('div');
     bar.className = 'status-bar';
@@ -1090,15 +1328,13 @@ function buildStatusBar() {
     dot.className = `status-dot ${connected ? 'connected' : 'disconnected'}`;
 
     const text = document.createElement('span');
-    text.textContent = connected
-        ? t('config.statusConnected', { port: model.port || t('config.portSerial'), fw: model.device.fw })
-        : t('config.portDisconnected');
+    text.textContent = connected ? model.port : t('config.statusDisconnected');
 
     info.appendChild(dot);
     info.appendChild(text);
 
     const right = document.createElement('div');
-    right.style.cssText = 'display:flex;align-items:center;gap:12px;';
+    right.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;';
 
     if (connected && model.device.variant !== '-') {
         const deviceInfo = document.createElement('span');
@@ -1107,52 +1343,20 @@ function buildStatusBar() {
         right.appendChild(deviceInfo);
     }
 
+    if (connected && model.device.fw !== '-') {
+        const fwChip = document.createElement('span');
+        fwChip.className = 'status-chip';
+        fwChip.textContent = t('config.statusFwChip', { fw: formatFirmwareChipVersion(model.device.fw) });
+        right.appendChild(fwChip);
+    }
+
     const version = document.createElement('span');
     version.className = 'status-chip';
     version.textContent = t('config.statusAppVersion', { version: APP_VERSION });
     right.appendChild(version);
 
-    if (connected) {
-        const dirtyHint = document.createElement('span');
-        dirtyHint.style.cssText = 'font-size:12px;color:var(--warning);';
-        dirtyHintRef = dirtyHint;
-        updateDirtyHint();
-
-        const saveBtn = document.createElement('button');
-        saveBtn.className = 'btn-primary';
-        saveBtn.textContent = t('config.btnSave');
-        saveBtnRef = saveBtn;
-        saveBtn.addEventListener('click', async () => {
-            setConfigBusy(true);
-            saveBtn.disabled = true;
-            saveBtn.textContent = t('config.btnSaving');
-            try {
-                const savedGroups = await saveAll();
-                const needReboot = savedGroups.includes(GROUP_POLLING_RATE);
-                await showMessage(
-                    t('config.saveSuccessTitle'),
-                    t('config.saveSuccessMsg') + (needReboot ? t('config.saveRebootTip') : '')
-                );
-            } catch (err) {
-                if (err && err.message === t('config.errNothingToSave')) {
-                    await showMessage(t('config.noticeTitle'), t('config.noChangesMsg'));
-                } else {
-                    await showMessage(t('config.saveFailedTitle'), err.message || String(err));
-                }
-            } finally {
-                setConfigBusy(false);
-                saveBtn.disabled = false;
-                saveBtn.textContent = t('config.btnSave');
-            }
-        });
-
-        right.appendChild(dirtyHint);
-        right.appendChild(saveBtn);
-    }
-
     bar.appendChild(info);
     bar.appendChild(right);
-    updateDirtyHint();
     return bar;
 }
 
@@ -1369,7 +1573,7 @@ function buildImportModules(inspected, sourceSlot) {
                 key: 'pollRate',
                 groupId: GROUP_POLLING_RATE,
                 label: t('config.importPollRate', {
-                    rate: POLL_RATE_NAMES[hw.pollRate] || t('config.pollRateLevel', { n: hw.pollRate }),
+                    rate: POLL_RATE_NAMES[hw.pollRate] || t('config.pollRateLevel', { level: hw.pollRate }),
                 }),
                 checked: true,
                 apply: () => { model.pollRate = hw.pollRate; },
@@ -1396,7 +1600,7 @@ function buildImportModules(inspected, sourceSlot) {
             modules.push({
                 key: `macro:${m.slotIndex}`,
                 groupId: MACRO_GROUP_BASE + m.slotIndex,
-                label: t('config.importMacroItem', { index: m.slotIndex + 1, summary: m.summary }),
+                label: t('config.importMacroItem', { n: m.slotIndex + 1, summary: m.summary }),
                 checked: true,
                 apply: () => { model.macros[m.slotIndex] = cloneMacroSlot(m.slot); },
             });
@@ -1458,7 +1662,7 @@ function buildImportModules(inspected, sourceSlot) {
         modules.push({
             key: `macro:${m.slotIndex}`,
             groupId: MACRO_GROUP_BASE + m.slotIndex,
-            label: t('config.importMacroItem', { index: m.slotIndex + 1, summary: m.summary }),
+            label: t('config.importMacroItem', { n: m.slotIndex + 1, summary: m.summary }),
             checked: true,
             apply: () => { model.macros[m.slotIndex] = cloneMacroSlot(m.slot); },
         });
@@ -1496,6 +1700,7 @@ function openImportModal(inspected) {
     modal.className = 'import-modal';
     overlay.appendChild(modal);
 
+    //---- 头部：标题 + 识别徽章 + 关闭
     const head = document.createElement('div');
     head.className = 'import-head';
 
@@ -1522,6 +1727,7 @@ function openImportModal(inspected) {
     head.appendChild(closeBtn);
     modal.appendChild(head);
 
+    //---- 解析告警（折叠，默认收起）
     if (inspected.warnings && inspected.warnings.length) {
         const warn = document.createElement('details');
         warn.className = 'import-warn';
@@ -1540,10 +1746,12 @@ function openImportModal(inspected) {
         modal.appendChild(warn);
     }
 
+    //---- 主体（随源槽位切换重建）
     const body = document.createElement('div');
     body.className = 'import-body';
     modal.appendChild(body);
 
+    //---- 底部操作栏
     const foot = document.createElement('div');
     foot.className = 'import-foot';
 
@@ -1680,7 +1888,7 @@ function openImportModal(inspected) {
             return;
         }
 
-        // 只改内存 + 点亮脏标记：写 Flash 由用户点底边栏 [保存] 触发
+        // 只改内存 + 点亮脏标记：写 Flash 由用户点顶部 [保存] 触发
         for (const m of picked) {
             if (typeof m.apply === 'function') m.apply();
             markDirty(m.groupId);
@@ -1750,7 +1958,6 @@ function buildImportExportCard() {
  *   - 手柄快捷键盲切总开关：写组 13 的 shortcut_switch_enable
  */
 function buildProfileCard() {
-    const defaultNames = getDefaultProfileNames();
     const card = document.createElement('div');
     card.className = 'section-card';
     card.innerHTML = `<h3>${escapeHtml(t('config.profilesCardTitle'))}</h3>`;
@@ -1759,6 +1966,7 @@ function buildProfileCard() {
     const grid = document.createElement('div');
     grid.className = 'profile-slot-grid';
 
+    const defs = getDefaultProfileNames();
     for (let i = 0; i < PROFILE_COUNT; i++) {
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -1766,11 +1974,11 @@ function buildProfileCard() {
 
         const idxEl = document.createElement('span');
         idxEl.className = 'profile-slot-index';
-        idxEl.textContent = t('profileIo.defaultProfile', { n: i + 1 });
+        idxEl.textContent = defs[i];
 
         const nameEl = document.createElement('span');
         nameEl.className = 'profile-slot-name';
-        nameEl.textContent = model.profileNames[i] || defaultNames[i];
+        nameEl.textContent = model.profileNames[i] || defs[i];
 
         btn.appendChild(idxEl);
         btn.appendChild(nameEl);
@@ -1817,10 +2025,13 @@ function buildProfileCard() {
         updateNameCount();
     });
 
+    // 失焦时按"UTF-8 字节安全截断"规整一次：
+    //   用户可能输入超长文本，直接在保存时静默截断会造成"看到的 ≠ 存下的"，
+    //   这里立刻把输入框改成真正会被写进 Flash 的内容。
     nameInput.addEventListener('blur', () => {
         const normalized = decodeUtf8Name(
             encodeProfileMetaBytes(model.profileName),
-            defaultNames[model.activeProfile] || defaultNames[0],
+            defs[model.activeProfile] || defs[0],
         );
         if (normalized !== model.profileName) {
             model.profileName = normalized;
@@ -1969,6 +2180,7 @@ function renderBoardTab(contentEl) {
     rateRow.appendChild(rateInput);
     rateCard.appendChild(rateRow);
 
+    // 提示：修改回报率后由顶部 [保存] 写入，重启后生效
     const rateHint = document.createElement('p');
     rateHint.className = 'placeholder-text';
     rateHint.textContent = t('config.rateHint');
@@ -2007,12 +2219,14 @@ function renderBoardTab(contentEl) {
         if (!confirmed) return;
         rebootBtn.disabled = true;
         rebootBtn.textContent = t('config.btnRebooting');
+        setConfigBusy(true);
         try {
             await rebootDevice();
             await showMessage(t('config.rebootedTitle'), t('config.rebootedMsg'));
         } catch (err) {
             await showMessage(t('config.rebootFailedTitle'), err.message || String(err));
         } finally {
+            setConfigBusy(false);
             rebootBtn.disabled = false;
             rebootBtn.textContent = t('config.btnReboot');
         }
@@ -2048,6 +2262,7 @@ function infoRow(label, value) {
 //--------------------------------------------------------------------+
 export async function disconnectConfig() {
     stopMacroRecording();
+    stopJoystickLive();
     if (connected) {
         connected = false;
         try { await serial.close(); } catch (e) {}
