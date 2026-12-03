@@ -14,6 +14,7 @@
  */
 
 import { serial } from '../serial.js';
+import { switchGamepadToCdc } from '../cdc_switch.js';
 import { msp, MSP_CMD, MSP_STATUS_NAME } from '../msp.js';
 import { renderTabBar, setActiveTab } from '../components/tabs.js';
 import { showMessage, showConfirm } from '../components/dialog.js';
@@ -184,19 +185,19 @@ async function mspRequest(cmd, data = [], timeoutMs = 2000) {
 // 读取配置
 //--------------------------------------------------------------------+
 async function readDeviceInfo() {
-    let ok = false;
     const api = await mspRequest(MSP_CMD.API_VERSION);
-    if (api && api.payload.length >= 2) {
-        ok = true;
-        model.device.api = `${api.payload[0]}.${api.payload[1]}`;
+    if (!api || api.payload.length < 2) {
+        return false;
     }
+    model.device.api = `${api.payload[0]}.${api.payload[1]}`;
+
     const variant = await mspRequest(MSP_CMD.FC_VARIANT);
     if (variant && variant.payload.length > 0) model.device.variant = String.fromCharCode(...variant.payload);
     const version = await mspRequest(MSP_CMD.FC_VERSION);
     if (version && version.payload.length >= 3) {
         model.device.fw = `V${version.payload[0]}.${version.payload[1]}.${version.payload[2]}`;
     }
-    return ok;
+    return true;
 }
 
 async function readAllConfigs() {
@@ -713,8 +714,12 @@ async function saveAll() {
 async function rebootDevice() {
     if (!connected) throw new Error('未连接设备');
 
-    const ok = await mspRequest(MSP_CMD.REBOOT, [MSP_REBOOT_MAGIC]);
-    if (!ok) throw new Error('重启命令发送失败');
+    const ok = await mspRequest(MSP_CMD.REBOOT, [MSP_REBOOT_MAGIC], 1200);
+    // 若命令发出后设备已立即断开重启（!serial.connected），视为重启成功，不误报发送失败；
+    // 仅当串口仍处于连接态且超时/被固件拒绝时才抛错。
+    if (!ok && serial.connected) {
+        throw new Error('重启命令发送失败');
+    }
 
     // 设备即将重启，USB 会断开，主动清理连接状态
     connected = false;
@@ -797,49 +802,76 @@ async function switchProfile(targetIdx) {
 }
 
 //--------------------------------------------------------------------+
-// 连接 / 断开
+// 连接 / 断开 / 免拔插一键切入 CDC
 //--------------------------------------------------------------------+
+const CDC_USB_VID = 0x0331;
+const CDC_USB_PID = 0x0001;
+
+function formatSerialPortLabel(port) {
+    try {
+        const info = port && port.getInfo ? port.getInfo() : null;
+        if (info && (info.usbVendorId !== undefined || info.usbProductId !== undefined)) {
+            const vid = (info.usbVendorId ?? 0).toString(16).padStart(4, '0');
+            const pid = (info.usbProductId ?? 0).toString(16).padStart(4, '0');
+            return `USB ${vid}:${pid}`;
+        }
+    } catch (e) {}
+    return '串口';
+}
+
+async function openAuthorizedSerialPort(port, baudRate = 115200) {
+    await port.open({ baudRate });
+    serial.port = port;
+    serial.writer = port.writable.getWriter();
+    serial.connected = true;
+    serial._onDisconnectEvent = () => {
+        console.log('USB 设备物理断开');
+        serial.connected = false;
+        if (serial.onDisconnect) serial.onDisconnect();
+    };
+    navigator.serial.addEventListener('disconnect', serial._onDisconnectEvent);
+    serial._startReading();
+    return true;
+}
+
+async function finishSerialHandshake() {
+    serial.onData = (data) => msp.processData(data);
+    serial.onDisconnect = () => {
+        connected = false;
+        rerenderIfActive();
+    };
+
+    connected = true;
+    model.port = formatSerialPortLabel(serial.port);
+
+    const deviceOk = await readDeviceInfo();
+    if (!deviceOk) {
+        connected = false;
+        try { await serial.close(); } catch (e) {}
+        return false;
+    }
+    await readAllConfigs();
+    currentTab = 'buttons';
+    return true;
+}
+
 async function handleConnect() {
     const btn = document.getElementById('config-btn-connect');
+    const switchBtn = document.getElementById('config-btn-switch-cdc');
     try {
         if (btn) { btn.disabled = true; btn.textContent = '连接中...'; }
+        if (switchBtn) switchBtn.disabled = true;
 
         await serial.open(115200);
-        serial.onData = (data) => msp.processData(data);
-        serial.onDisconnect = () => {
-            connected = false;
-            rerenderIfActive();
-        };
-
-        connected = true;
-        // 记录端口信息（USB 设备的 VID:PID）
-        try {
-            const info = serial.port.getInfo();
-            if (info && (info.usbVendorId !== undefined || info.usbProductId !== undefined)) {
-                const vid = (info.usbVendorId ?? 0).toString(16).padStart(4, '0');
-                const pid = (info.usbProductId ?? 0).toString(16).padStart(4, '0');
-                model.port = `USB ${vid}:${pid}`;
-            } else {
-                model.port = '串口';
-            }
-        } catch (e) {
-            model.port = '串口';
-        }
-
-        const deviceOk = await readDeviceInfo();
-        if (!deviceOk) {
-            // 设备无响应：很可能处于 HID（手柄）模式而非 CDC（配置）模式
-            connected = false;
-            try { await serial.close(); } catch (e) {}
+        const ok = await finishSerialHandshake();
+        if (!ok) {
             await showMessage(
                 '通信失败',
-                '连接成功但设备无响应。\n\n请确认设备已进入配置（CDC）模式：按住手柄的 Share 按键，再插入 USB 线（或按 RST 按键），然后再连接。'
+                '连接成功但设备无响应。\n\n请确认设备已进入配置（CDC）模式：可点击「切入配置模式 (免拔插)」，或按住手柄 Share 按键再插线（或按 RST）后再连接。'
             );
             rerenderIfActive();
             return;
         }
-        await readAllConfigs();
-        currentTab = 'buttons';
     } catch (err) {
         if (err && err.name === 'NotFoundError') {
             // 用户取消选择串口
@@ -848,6 +880,59 @@ async function handleConnect() {
         connected = false;
         try { await serial.close(); } catch (e) {}
         await showMessage('连接失败', err.message || String(err));
+    } finally {
+        rerenderIfActive();
+    }
+}
+
+async function handleSwitchToCdc() {
+    const btn = document.getElementById('config-btn-connect');
+    const switchBtn = document.getElementById('config-btn-switch-cdc');
+    try {
+        if (btn) btn.disabled = true;
+        if (switchBtn) { switchBtn.disabled = true; switchBtn.textContent = '切换中...'; }
+
+        await switchGamepadToCdc();
+
+        // 等待 CH32V307 软重启并重新枚举为 CDC（VID 0x0331 / PID 0x0001）
+        await new Promise(resolve => setTimeout(resolve, 1800));
+
+        // 若用户此前已授权过 CDC 串口，自动免弹窗重连
+        let cdcPort = null;
+        if ('serial' in navigator) {
+            try {
+                const ports = await navigator.serial.getPorts();
+                cdcPort = ports.find((p) => {
+                    const info = p.getInfo ? p.getInfo() : null;
+                    return info && info.usbVendorId === CDC_USB_VID && info.usbProductId === CDC_USB_PID;
+                }) || null;
+            } catch (e) {
+                cdcPort = null;
+            }
+        }
+
+        if (cdcPort) {
+            if (switchBtn) switchBtn.textContent = '自动连接中...';
+            try {
+                await openAuthorizedSerialPort(cdcPort, 115200);
+                const ok = await finishSerialHandshake();
+                if (ok) return;
+            } catch (e) {
+                connected = false;
+                try { await serial.close(); } catch (_) {}
+            }
+        }
+
+        await showMessage(
+            '已切入配置模式',
+            '手柄已切入配置模式，请点击右上角「连接」选择对应串口（下次起将自动重连）。'
+        );
+    } catch (err) {
+        if (err && err.name === 'NotFoundError') {
+            // 用户取消选择手柄
+            return;
+        }
+        await showMessage('切换失败', err.message || String(err));
     } finally {
         rerenderIfActive();
     }
@@ -893,12 +978,15 @@ export function renderConfigPage(container) {
         ]
         : [];
 
-    // Tab 栏右侧：已连接时放"配置切换下拉框 + 断开"
+    // Tab 栏右侧：已连接时放"配置切换下拉框 + 断开"，未连接时放"切入配置模式 (免拔插) + 连接"
     //   .tab-right 是 renderTabBar() 的现成插槽，样式上不会挤压左侧 Tab 项
     const rightHtml = connected
         ? `<select class="profile-select" id="header-profile-select" title="切换配置槽位（切换后自动重读该套配置）">${profileOptionsHtml()}</select>`
           + '<button class="btn-disconnect" id="config-btn-disconnect">断开</button>'
-        : '<button class="btn-connect" id="config-btn-connect">连接</button>';
+        : '<div class="connect-actions">'
+          + '<button class="btn-connect-secondary" id="config-btn-switch-cdc">切入配置模式 (免拔插)</button>'
+          + '<button class="btn-connect" id="config-btn-connect">连接</button>'
+          + '</div>';
 
     const bar = renderTabBar(tabs, currentTab, (key) => {
         currentTab = key;
@@ -919,6 +1007,9 @@ export function renderConfigPage(container) {
     // 事件绑定
     const connectBtn = document.getElementById('config-btn-connect');
     if (connectBtn) connectBtn.addEventListener('click', handleConnect);
+
+    const switchCdcBtn = document.getElementById('config-btn-switch-cdc');
+    if (switchCdcBtn) switchCdcBtn.addEventListener('click', handleSwitchToCdc);
 
     const disconnectBtn = document.getElementById('config-btn-disconnect');
     if (disconnectBtn) disconnectBtn.addEventListener('click', handleDisconnect);
@@ -945,9 +1036,9 @@ function renderContent(contentEl) {
             <div class="guide-card">
                 <h3>配置指南</h3>
                 <ol>
-                    <li>请先确保主板已经烧录最新固件</li>
-                    <li>按住手柄的 <b>Share</b> 按键（触摸板左上边的按键），再插入 USB 线（或者按 <b>RST</b> 按键），主板会进入配置模式</li>
-                    <li>点击连接，即可连接主板进行配置</li>
+                    <li><b>方式一（免拔插一键切换，推荐）</b>：手柄处于正常游戏模式时，点击右上角 <b>切入配置模式 (免拔插)</b>，手柄将自动重启进入配置模式（已授权过串口时将自动重连）；调参完毕后点击「重启设备」即自动回到游戏模式</li>
+                    <li><b>方式二（按住 Share 插线进入）</b>：按住手柄的 <b>Share</b> 按键（触摸板左上边的按键），再插入 USB 线（或者按 <b>RST</b> 按键），然后点击右上角 <b>连接</b></li>
+                    <li>请先确保主板已烧录支持该功能的最新固件，并使用 Chrome / Edge 浏览器访问</li>
                 </ol>
             </div>
         `;
@@ -1909,7 +2000,7 @@ function renderBoardTab(contentEl) {
         rebootBtn.textContent = '重启中...';
         try {
             await rebootDevice();
-            await showMessage('已重启', '设备已重启。如需继续配置，请按住手柄的 Share 按键重新插拔（或按 RST 按键）进入配置模式后再连接。');
+            await showMessage('已重启', '设备已重启并回到游戏模式。如需再次配置，等待约 2 秒后直接点击右上角「切入配置模式 (免拔插)」即可（或按住 Share 重插）。');
         } catch (err) {
             await showMessage('重启失败', err.message || String(err));
         } finally {

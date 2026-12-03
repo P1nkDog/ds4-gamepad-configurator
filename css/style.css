@@ -785,6 +785,37 @@ body {
   transform: scale(0.985);
 }
 
+.connect-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-connect-secondary {
+  padding: 8px 16px;
+  background: transparent;
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.18s, color 0.18s, border-color 0.18s;
+  font-family: inherit;
+}
+
+.btn-connect-secondary:hover {
+  color: var(--text-primary);
+  background: var(--fill-hover);
+  border-color: var(--accent);
+}
+
+.btn-connect-secondary:disabled,
+.btn-connect:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 /* 断开按钮（红色描边胶囊） */
 .btn-disconnect {
   padding: 8px 20px;
