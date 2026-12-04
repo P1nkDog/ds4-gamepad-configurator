@@ -4195,6 +4195,106 @@ body {
   border: 1px solid var(--border);
 }
 
+.docs-index-bar {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.docs-cat-tabs {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: 8px;
+}
+
+.docs-cat-tab {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 5px 12px;
+  border-radius: var(--r-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.docs-cat-tab:hover {
+  color: var(--text-primary);
+  background: var(--fill-subtle);
+}
+
+.docs-cat-tab.is-active {
+  color: var(--accent);
+  background: rgba(255, 107, 157, 0.12);
+  border-color: rgba(255, 107, 157, 0.35);
+}
+
+.docs-cat-empty {
+  grid-column: 1 / -1;
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  background: var(--bg-card);
+  border: 1px dashed var(--border);
+  border-radius: var(--r-card);
+}
+
+/* 二级详情页：文件夹风格面包屑路径栏 */
+.docs-breadcrumb {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.docs-crumb-link {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 4px 10px;
+  border: none;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.docs-crumb-link:hover {
+  color: var(--text-primary);
+  background: var(--fill-subtle);
+}
+
+.docs-crumb-sep {
+  color: var(--text-tertiary);
+  font-size: 13px;
+  user-select: none;
+}
+
+.docs-crumb-current {
+  padding: 4px 10px;
+  border-radius: var(--r-pill);
+  background: rgba(255, 107, 157, 0.12);
+  border: 1px solid rgba(255, 107, 157, 0.35);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  max-width: 280px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .docs-card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));

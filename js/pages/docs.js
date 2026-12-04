@@ -7,7 +7,6 @@
  * 2. 二级详情视图：双栏 Markdown 正文 + 右侧粘性 TOC 目录 + 顶栏「返回列表」
  */
 
-import { renderTabBar, setActiveTab } from '../components/tabs.js';
 import { getLang, t } from '../i18n/index.js';
 import { extractMarkdownExcerpt, renderMarkdown } from '../utils/markdown.js';
 
@@ -33,9 +32,18 @@ const docCache = new Map();
 
 let manifestData = null;
 let viewMode = 'index';
+let activeCategory = 'all';
 let activeDocId = null;
 let loadSeq = 0;
 let prefetchSeq = 0;
+
+const DOC_CATEGORIES = [
+    { id: 'all', labelKey: 'docs.catAll' },
+    { id: 'getting-started', labelKey: 'docs.catGettingStarted' },
+    { id: 'technical', labelKey: 'docs.catTechnical' },
+    { id: 'support', labelKey: 'docs.catSupport' },
+    { id: 'changelog', labelKey: 'docs.catChangelog' },
+];
 
 /**
  * HTML 实体转义（用于页面局部文本安全拼装）
@@ -73,6 +81,7 @@ function pickLocalized(field, lang = getLang()) {
 function resolveDocEntry(rawDoc, lang = getLang()) {
     return {
         id: rawDoc.id,
+        category: rawDoc.category || 'technical',
         title: pickLocalized(rawDoc.title, lang),
         file: pickLocalized(rawDoc.file, lang),
         summary: pickLocalized(rawDoc.summary, lang),
@@ -298,6 +307,7 @@ export function renderDocsPage(container, { preserveState = false } = {}) {
     container.innerHTML = '';
     if (!preserveState) {
         viewMode = 'index';
+        activeCategory = 'all';
     }
 
     const page = document.createElement('div');
@@ -349,11 +359,30 @@ export function renderDocsPage(container, { preserveState = false } = {}) {
         }
     };
 
+    const getCategoryLabel = (categoryId) => {
+        const found = DOC_CATEGORIES.find((c) => c.id === categoryId);
+        return found ? t(found.labelKey) : categoryId;
+    };
+
+    const updateBreadcrumb = (doc) => {
+        const bc = tabBarSlot.querySelector('#docs-breadcrumb');
+        if (!bc || !doc) return;
+        const catId = doc.category || 'technical';
+        bc.innerHTML = `
+            <button type="button" class="docs-crumb-link" data-crumb-cat="all">${escapeHtml(t('docs.centerTitle'))}</button>
+            <span class="docs-crumb-sep" aria-hidden="true">/</span>
+            <button type="button" class="docs-crumb-link" data-crumb-cat="${escapeHtml(catId)}">${escapeHtml(getCategoryLabel(catId))}</button>
+            <span class="docs-crumb-sep" aria-hidden="true">/</span>
+            <span class="docs-crumb-current" title="${escapeHtml(doc.title)}">${escapeHtml(doc.title)}</span>
+        `;
+    };
+
     const updateGithubLink = (doc) => {
         const ghLink = tabBarSlot.querySelector('#btn-docs-github');
         if (ghLink && manifestData && doc) {
             ghLink.href = buildGithubBlobUrl(manifestData, doc.file);
         }
+        updateBreadcrumb(doc);
     };
 
     const setRefreshBusy = (selector, busy) => {
@@ -473,13 +502,24 @@ export function renderDocsPage(container, { preserveState = false } = {}) {
 
         const lang = getLang();
         const localizedDocs = manifest.docs.map((d) => resolveDocEntry(d, lang));
+        const filteredDocs = activeCategory === 'all'
+            ? localizedDocs
+            : localizedDocs.filter((d) => d.category === activeCategory);
+
+        const catTabsHtml = DOC_CATEGORIES.map((cat) => {
+            const isActive = cat.id === activeCategory;
+            return `<button type="button" class="docs-cat-tab${isActive ? ' is-active' : ''}" data-doc-cat="${escapeHtml(cat.id)}" aria-pressed="${isActive ? 'true' : 'false'}">${escapeHtml(t(cat.labelKey))}</button>`;
+        }).join('');
 
         const bar = document.createElement('div');
         bar.className = 'tab-bar docs-index-bar';
         bar.innerHTML = `
             <div class="docs-index-header">
                 <span class="docs-index-title">${escapeHtml(t('docs.centerTitle'))}</span>
-                <span class="docs-count-pill">${escapeHtml(t('docs.countPill', { count: localizedDocs.length }))}</span>
+                <span class="docs-count-pill">${escapeHtml(t('docs.countPill', { count: filteredDocs.length }))}</span>
+            </div>
+            <div class="docs-cat-tabs" role="tablist" aria-label="${escapeHtml(t('docs.centerTitle'))}">
+                ${catTabsHtml}
             </div>
             <div class="tab-spacer"></div>
             <div class="tab-right">
@@ -498,6 +538,15 @@ export function renderDocsPage(container, { preserveState = false } = {}) {
         tabBarSlot.innerHTML = '';
         tabBarSlot.appendChild(bar);
 
+        bar.querySelectorAll('[data-doc-cat]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const nextCat = btn.dataset.docCat || 'all';
+                if (nextCat === activeCategory) return;
+                activeCategory = nextCat;
+                renderIndexView(manifest);
+            });
+        });
+
         const refreshListBtn = bar.querySelector('#btn-docs-index-refresh');
         if (refreshListBtn) {
             refreshListBtn.addEventListener('click', () => {
@@ -508,31 +557,33 @@ export function renderDocsPage(container, { preserveState = false } = {}) {
 
         const grid = document.createElement('div');
         grid.className = 'docs-card-grid';
-        grid.innerHTML = localizedDocs.map((doc) => {
-            const cached = docCache.get(`${lang}:${doc.file}`);
-            const excerptText = cached
-                ? (cached.excerpt || t('docs.excerptEmpty'))
-                : t('docs.excerptLoading');
-            const loadingCls = cached ? '' : ' is-loading';
-            return `
-                <button type="button" class="docs-card" data-doc-id="${escapeHtml(doc.id)}">
-                    <div class="docs-card-head">
-                        <span class="docs-card-title">${escapeHtml(doc.title)}</span>
-                        <code class="docs-card-file">${escapeHtml(doc.file)}</code>
-                    </div>
-                    <div class="docs-card-summary">${escapeHtml(doc.summary)}</div>
-                    <p class="docs-card-excerpt${loadingCls}" data-doc-excerpt="${escapeHtml(doc.file)}">${escapeHtml(excerptText)}</p>
-                    <div class="docs-card-footer">
-                        <span class="docs-card-cta">${escapeHtml(t('docs.readMore'))}</span>
-                    </div>
-                </button>
-            `;
-        }).join('');
+        grid.innerHTML = filteredDocs.length
+            ? filteredDocs.map((doc) => {
+                const cached = docCache.get(`${lang}:${doc.file}`);
+                const excerptText = cached
+                    ? (cached.excerpt || t('docs.excerptEmpty'))
+                    : t('docs.excerptLoading');
+                const loadingCls = cached ? '' : ' is-loading';
+                return `
+                    <button type="button" class="docs-card" data-doc-id="${escapeHtml(doc.id)}">
+                        <div class="docs-card-head">
+                            <span class="docs-card-title">${escapeHtml(doc.title)}</span>
+                            <code class="docs-card-file">${escapeHtml(doc.file)}</code>
+                        </div>
+                        <div class="docs-card-summary">${escapeHtml(doc.summary)}</div>
+                        <p class="docs-card-excerpt${loadingCls}" data-doc-excerpt="${escapeHtml(doc.file)}">${escapeHtml(excerptText)}</p>
+                        <div class="docs-card-footer">
+                            <span class="docs-card-cta">${escapeHtml(t('docs.readMore'))}</span>
+                        </div>
+                    </button>
+                `;
+            }).join('')
+            : `<div class="docs-cat-empty">${escapeHtml(t('docs.catEmpty'))}</div>`;
 
         contentEl.innerHTML = '';
         contentEl.appendChild(grid);
 
-        setStatus('ready', t('docs.statusIndexSummary', { count: localizedDocs.length }));
+        setStatus('ready', t('docs.statusIndexSummary', { count: filteredDocs.length }));
 
         const hasUncached = localizedDocs.some((d) => !docCache.has(`${lang}:${d.file}`));
         if (forcePrefetch || hasUncached) {
@@ -549,7 +600,6 @@ export function renderDocsPage(container, { preserveState = false } = {}) {
         const doc = resolveDocEntry(rawDoc, lang);
 
         activeDocId = doc.id;
-        if (tabBarEl) setActiveTab(tabBarEl, doc.id);
         updateGithubLink(doc);
 
         const cacheKey = `${lang}:${doc.file}`;
@@ -603,7 +653,7 @@ export function renderDocsPage(container, { preserveState = false } = {}) {
         }
     };
 
-    /** 渲染二级详情视图：返回列表 + 页签 + 双栏正文与粘性 TOC */
+    /** 渲染二级详情视图：返回列表 + 文件夹面包屑路径 + 双栏正文与粘性 TOC */
     const renderDetailView = async (manifest, docId) => {
         viewMode = 'detail';
         const lang = getLang();
@@ -611,44 +661,50 @@ export function renderDocsPage(container, { preserveState = false } = {}) {
         const targetDoc = localizedDocs.find((d) => d.id === docId) || localizedDocs[0];
         activeDocId = targetDoc.id;
 
-        const tabs = localizedDocs.map((d) => ({ key: d.id, label: d.title }));
-        const rightHtml = `
-            <button type="button" class="btn-ghost docs-action-btn" id="btn-docs-refresh" title="${escapeHtml(t('docs.refreshDocTitle'))}">
-                ${REFRESH_SVG}
-                <span>${escapeHtml(t('docs.refreshDoc'))}</span>
-            </button>
-            <a class="btn-ghost docs-action-btn" id="btn-docs-github"
-               href="${escapeHtml(buildGithubBlobUrl(manifest, targetDoc.file))}"
-               target="_blank" rel="noopener noreferrer">
-                ${EXTERNAL_SVG}
-                <span>${escapeHtml(t('docs.githubRaw'))}</span>
-            </a>
+        const bar = document.createElement('div');
+        bar.className = 'tab-bar docs-detail-bar';
+        bar.innerHTML = `
+            <button type="button" class="btn-ghost docs-back-btn" id="btn-docs-back">${escapeHtml(t('docs.backToList'))}</button>
+            <span class="docs-tab-divider" aria-hidden="true"></span>
+            <nav class="docs-breadcrumb" id="docs-breadcrumb" aria-label="${escapeHtml(t('docs.centerTitle'))}"></nav>
+            <div class="tab-spacer"></div>
+            <div class="tab-right">
+                <button type="button" class="btn-ghost docs-action-btn" id="btn-docs-refresh" title="${escapeHtml(t('docs.refreshDocTitle'))}">
+                    ${REFRESH_SVG}
+                    <span>${escapeHtml(t('docs.refreshDoc'))}</span>
+                </button>
+                <a class="btn-ghost docs-action-btn" id="btn-docs-github"
+                   href="${escapeHtml(buildGithubBlobUrl(manifest, targetDoc.file))}"
+                   target="_blank" rel="noopener noreferrer">
+                    ${EXTERNAL_SVG}
+                    <span>${escapeHtml(t('docs.githubRaw'))}</span>
+                </a>
+            </div>
         `;
+        tabBarEl = bar;
 
-        tabBarEl = renderTabBar(tabs, activeDocId, (key) => {
-            loadDoc(key);
-        }, rightHtml);
+        const backBtn = bar.querySelector('#btn-docs-back');
+        if (backBtn) {
+            backBtn.addEventListener('click', () => {
+                if (manifestData) {
+                    renderIndexView(manifestData);
+                }
+            });
+        }
 
-        const backBtn = document.createElement('button');
-        backBtn.type = 'button';
-        backBtn.className = 'btn-ghost docs-back-btn';
-        backBtn.id = 'btn-docs-back';
-        backBtn.textContent = t('docs.backToList');
-        backBtn.addEventListener('click', () => {
-            if (manifestData) {
+        const bcEl = bar.querySelector('#docs-breadcrumb');
+        if (bcEl) {
+            bcEl.addEventListener('click', (e) => {
+                const crumbBtn = e.target.closest('[data-crumb-cat]');
+                if (!crumbBtn || !manifestData) return;
+                activeCategory = crumbBtn.dataset.crumbCat || 'all';
                 renderIndexView(manifestData);
-            }
-        });
-
-        const divider = document.createElement('span');
-        divider.className = 'docs-tab-divider';
-        divider.setAttribute('aria-hidden', 'true');
-
-        tabBarEl.prepend(divider);
-        tabBarEl.prepend(backBtn);
+            });
+        }
 
         tabBarSlot.innerHTML = '';
-        tabBarSlot.appendChild(tabBarEl);
+        tabBarSlot.appendChild(bar);
+        updateBreadcrumb(targetDoc);
 
         const refreshBtn = tabBarSlot.querySelector('#btn-docs-refresh');
         if (refreshBtn) {

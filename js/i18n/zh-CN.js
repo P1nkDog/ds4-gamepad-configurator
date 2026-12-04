@@ -46,6 +46,12 @@ export default {
     docs: {
         centerTitle: '文档中心',
         countPill: '共 {count} 篇',
+        catAll: '全部文档',
+        catGettingStarted: '开始指南',
+        catTechnical: '技术文档',
+        catSupport: '常见问题&反馈',
+        catChangelog: '更新日志',
+        catEmpty: '当前分类下暂无文档',
         refreshList: '刷新列表',
         refreshListTitle: '重新读取文档清单并刷新摘录',
         githubRepo: 'GitHub 仓库',

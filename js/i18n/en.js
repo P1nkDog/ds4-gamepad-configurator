@@ -46,6 +46,12 @@ export default {
     docs: {
         centerTitle: 'Documentation',
         countPill: '{count} docs',
+        catAll: 'All Docs',
+        catGettingStarted: 'Getting Started',
+        catTechnical: 'Technical Docs',
+        catSupport: 'FAQ & Feedback',
+        catChangelog: 'Changelog',
+        catEmpty: 'No documents in this category',
         refreshList: 'Refresh',
         refreshListTitle: 'Reload document manifest and excerpts',
         githubRepo: 'GitHub Repo',
