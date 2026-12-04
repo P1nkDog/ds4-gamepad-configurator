@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -14,6 +14,22 @@
     <link rel="icon" type="image/png" sizes="192x192" href="images/favicon-192.png">
     <link rel="icon" type="image/png" sizes="512x512" href="images/favicon-512.png">
     <link rel="apple-touch-icon" sizes="180x180" href="images/apple-touch-icon.png">
+    <!-- 首屏防白闪：必须在样式表之前同步确定主题。
+         键名 'ds4-theme' 与 js/components/sidebar.js 的 THEME_STORAGE_KEY 完全一致；
+         仅显式保存为 'light' 时走浅色，其余（无存储 / 隐私模式异常 / 非法值）一律深色。 -->
+    <script>
+        (function () {
+            var theme = 'dark';
+            try {
+                if (localStorage.getItem('ds4-theme') === 'light') {
+                    theme = 'light';
+                }
+            } catch (e) {
+                /* 存储不可用：保持深色兜底 */
+            }
+            document.documentElement.setAttribute('data-theme', theme);
+        })();
+    </script>
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -31,7 +47,7 @@
                 <div class="sidebar-controls">
                     <div class="theme-switch-box">
                         <label class="switch" id="theme-switch">
-                            <input id="input" type="checkbox" checked="darkTheme" />
+                            <input id="input" type="checkbox" checked />
                             <div class="slider round">
                                 <div class="sun-moon">
                                     <svg id="moon-dot-1" class="moon-dot" viewBox="0 0 100 100"><circle cx="50" cy="50" r="50"></circle></svg>

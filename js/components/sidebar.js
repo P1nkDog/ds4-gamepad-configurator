@@ -69,31 +69,44 @@ export function updateSidebarNav(currentPage) {
 }
 
 /**
- * 获取当前主题（优先读取 localStorage，否则跟随系统）
+ * 获取当前主题
+ *
+ * 判定顺序：
+ * 1. localStorage['ds4-theme'] 为 'dark' / 'light' → 直接采用（记忆优先）
+ * 2. 无存储偏好、存储不可用或值非法 → 一律 'dark'（默认深色，不再跟随系统浅色偏好）
+ * 3. 若内联脚本已在 <html> 上写好 data-theme，则以其为最终兜底，避免首屏与初始化不一致
  * @returns {'light'|'dark'}
  */
 export function getCurrentTheme() {
-    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    let saved = null;
+    try {
+        saved = localStorage.getItem(THEME_STORAGE_KEY);
+    } catch {
+        // 隐私模式 / 存储被禁用：忽略，走默认深色
+    }
     if (saved === 'dark' || saved === 'light') return saved;
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+
+    const attr = document.documentElement.getAttribute('data-theme');
+    if (attr === 'light') return 'light';
+    return 'dark';
 }
 
 /**
- * 应用主题到文档
+ * 应用主题到文档与左下角开关
+ *
+ * data-theme 始终显式写入（'dark' / 'light'），与 #input.checked 严格保持一致：
+ * CSS 仅用 [data-theme="dark"] 做深色覆盖，:root 即浅色，因此写入 'light' 不会破坏浅色渲染。
  * @param {'light'|'dark'} theme
  */
 export function applyTheme(theme) {
+    const next = theme === 'light' ? 'light' : 'dark';
     const input = document.getElementById('input');
-    if (input) input.checked = theme === 'dark';
-    if (theme === 'dark') {
-        document.documentElement.setAttribute('data-theme', 'dark');
-    } else {
-        document.documentElement.removeAttribute('data-theme');
-    }
+    if (input) input.checked = next === 'dark';
+    document.documentElement.setAttribute('data-theme', next);
 }
 
 /**
- * 初始化主题
+ * 初始化主题：写入首屏主题、同步开关，并绑定切换事件
  */
 export function initTheme() {
     applyTheme(getCurrentTheme());
@@ -102,7 +115,11 @@ export function initTheme() {
     if (input) {
         input.addEventListener('change', () => {
             const theme = input.checked ? 'dark' : 'light';
-            localStorage.setItem(THEME_STORAGE_KEY, theme);
+            try {
+                localStorage.setItem(THEME_STORAGE_KEY, theme);
+            } catch {
+                // 存储不可用：本次会话仍生效，仅无法记忆
+            }
             applyTheme(theme);
         });
     }
