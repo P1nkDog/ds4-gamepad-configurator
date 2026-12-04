@@ -210,6 +210,8 @@ export default {
         emptyList: '暂无可用固件，请稍后点「刷新固件」重试。',
         badgeLatest: '最新',
         badgePrerelease: '预发布',
+        expandAllFirmwares: '展开所有可烧录固件（共 {total} 个版本）',
+        collapseFirmwares: '收起历史固件（仅显示最新）',
         noFileSelected: '未选择文件（将 .bin / .hex / .elf 固件拖到此处，或点击上方「选择文件」）',
         imageUsage: '镜像体积: {cap} · 格式: {format} · 基地址: 0x{baseAddress}',
         optErase: '擦除',

@@ -38,6 +38,7 @@ let chipInfo = null;
 let currentFlashTab = 'online';
 let firmwareCache = null;          // 固件清单数组（来自 firmware/manifest.json）
 let selectedFirmwareFile = null;   // 当前选中的在线固件文件名
+let showAllFirmwares = false;      // 是否展开全部历史可烧录固件（默认折叠仅显示最新）
 let selectedLocalFile = null;      // 当前选中的本地固件 File（跨 Tab 保持）
 let selectedLocalMeta = null;      // 解析后的本地固件元数据 { image, error }
 const flashOptionsState = {
@@ -1220,7 +1221,12 @@ function renderFirmwareList(listEl, list) {
 
     listEl.innerHTML = '';
 
-    list.forEach((fw, index) => {
+    const visibleList = showAllFirmwares ? list : list.slice(0, 1);
+    if (!visibleList.some((fw) => fw.fileName === selectedFirmwareFile)) {
+        selectedFirmwareFile = visibleList[0].fileName;
+    }
+
+    visibleList.forEach((fw, index) => {
         const item = document.createElement('label');
         item.className = 'release-item';
 
@@ -1240,6 +1246,21 @@ function renderFirmwareList(listEl, list) {
         item.appendChild(buildFirmwareInfo(fw, { isLatest: index === 0 }));
         listEl.appendChild(item);
     });
+
+    if (list.length > 1) {
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'btn-ghost release-toggle-btn';
+        toggleBtn.id = 'btn-fw-toggle-all';
+        toggleBtn.textContent = showAllFirmwares
+            ? `▲ ${t('flash.collapseFirmwares')}`
+            : `▼ ${t('flash.expandAllFirmwares', { total: list.length })}`;
+        toggleBtn.addEventListener('click', () => {
+            showAllFirmwares = !showAllFirmwares;
+            renderFirmwareList(listEl, list);
+        });
+        listEl.appendChild(toggleBtn);
+    }
 
     renderFirmwareSelection();
 }

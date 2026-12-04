@@ -210,6 +210,8 @@ export default {
         emptyList: 'No firmware available. Click "Refresh" later to retry.',
         badgeLatest: 'Latest',
         badgePrerelease: 'Pre-release',
+        expandAllFirmwares: 'Show all firmwares ({total} versions)',
+        collapseFirmwares: 'Collapse older firmwares (latest only)',
         noFileSelected: 'No file selected (drag .bin / .hex / .elf here, or click "Choose File" above)',
         imageUsage: 'Image: {cap} · Format: {format} · Base: 0x{baseAddress}',
         optErase: 'Erase',
