@@ -635,7 +635,7 @@ export default {
         jitLabel: 'JIT Late Loading',
         jitOn: 'Enabled (Low-Latency)',
         jitOff: 'Disabled (Compatible)',
-        jitHint: 'Per-profile setting (off by default). Uses digital PLL late-loading to minimize sample-to-USB latency; disable for legacy hubs/hosts if compatibility issues occur.',
+        jitHint: 'Per-profile setting (on by default). Uses digital PLL late-loading to minimize sample-to-USB latency; disable for legacy hubs/hosts if compatibility issues occur.',
         shortcutLabel: 'Blind Switch',
         shortcutOn: 'Enabled',
         shortcutOff: 'Disabled',
