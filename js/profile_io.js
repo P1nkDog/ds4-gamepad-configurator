@@ -80,8 +80,8 @@ function clampInt(value, min, max, fallback) {
  * @param {string} [fallback]
  * @returns {string}
  */
-export function truncateProfileName(name, fallback = DEFAULT_PROFILE_NAMES[0]) {
-    const fb = String(fallback == null ? DEFAULT_PROFILE_NAMES[0] : fallback);
+export function truncateProfileName(name, fallback) {
+    const fb = String(fallback == null ? getDefaultProfileNames()[0] : fallback);
     let s = String(name == null ? '' : name).replace(/[\u0000-\u001F\u007F]/g, '').trim();
     if (!s) return fb;
 
@@ -211,7 +211,7 @@ function snapshotProfile(raw, fallbackName) {
 export function buildSingleProfileExport(model) {
     const m = (model && typeof model === 'object') ? model : {};
     const idx = clampInt(m.activeProfile, 0, PROFILE_COUNT - 1, 0);
-    const fallbackName = DEFAULT_PROFILE_NAMES[idx];
+    const fallbackName = getDefaultProfileNames()[idx];
     const name = truncateProfileName(m.profileName, fallbackName);
 
     const data = {
@@ -245,6 +245,7 @@ export function buildFullBackupExport(activeModel, allProfilesData) {
     const activeIdx = clampInt(m.activeProfile, 0, PROFILE_COUNT - 1, 0);
     const source = Array.isArray(allProfilesData) ? allProfilesData : [];
 
+    const defaultNames = getDefaultProfileNames();
     const profiles = [];
     const missing = [];
 
@@ -254,7 +255,7 @@ export function buildFullBackupExport(activeModel, allProfilesData) {
         if (!candidate && i === activeIdx) candidate = m;
         if (!candidate) missing.push(i);
 
-        profiles.push(snapshotProfile(candidate, DEFAULT_PROFILE_NAMES[i]));
+        profiles.push(snapshotProfile(candidate, defaultNames[i]));
     }
 
     const data = {
