@@ -4,6 +4,7 @@
   "docs": [
     {
       "id": "guide",
+      "category": "getting-started",
       "title": {
         "zh-CN": "使用指南",
         "en": "User Guide"
@@ -18,7 +19,72 @@
       }
     },
     {
+      "id": "msp-protocol",
+      "category": "technical",
+      "title": {
+        "zh-CN": "MSP 协议指南",
+        "en": "MSP Protocol Guide"
+      },
+      "file": {
+        "zh-CN": "docs/msp-protocol.md",
+        "en": "docs/msp-protocol.en.md"
+      },
+      "summary": {
+        "zh-CN": "MSP API、网页/固件 CDC 实现、单主板进 CDC 与串口工具调试",
+        "en": "MSP API, web/firmware CDC, bare-board CDC entry, and serial tools"
+      }
+    },
+    {
+      "id": "hardware-pins",
+      "category": "technical",
+      "title": {
+        "zh-CN": "硬件引脚指南",
+        "en": "Hardware Pinout Guide"
+      },
+      "file": {
+        "zh-CN": "docs/hardware-pins.md",
+        "en": "docs/hardware-pins.en.md"
+      },
+      "summary": {
+        "zh-CN": "26 路按键引脚、4 轴摇杆 ADC、金手指与 FPC 座子定义",
+        "en": "26-button pins, 4-axis stick ADC, gold-finger, and FPC pinout"
+      }
+    },
+    {
+      "id": "latency-testing",
+      "category": "technical",
+      "title": {
+        "zh-CN": "延迟测试指南",
+        "en": "Latency Testing Guide"
+      },
+      "file": {
+        "zh-CN": "docs/latency-testing.md",
+        "en": "docs/latency-testing.en.md"
+      },
+      "summary": {
+        "zh-CN": "硬件探针、测试方法、示波器实测数据下载与分析图",
+        "en": "Hardware probe, test methods, oscilloscope data downloads & charts"
+      }
+    },
+    {
+      "id": "technical",
+      "category": "technical",
+      "title": {
+        "zh-CN": "整体架构文档",
+        "en": "System Architecture"
+      },
+      "file": {
+        "zh-CN": "docs/technical.md",
+        "en": "docs/technical.en.md"
+      },
+      "summary": {
+        "zh-CN": "固件双模式与 A/B 存储架构、网页配置器 ES 模块与协议总览",
+        "en": "Firmware dual-mode & A/B storage, web ES modules & protocol overview"
+      }
+    },
+    {
       "id": "faq",
+      "category": "support",
       "title": {
         "zh-CN": "常见问题",
         "en": "FAQ"
@@ -33,22 +99,8 @@
       }
     },
     {
-      "id": "technical",
-      "title": {
-        "zh-CN": "技术文档",
-        "en": "Technical Docs"
-      },
-      "file": {
-        "zh-CN": "docs/technical.md",
-        "en": "docs/technical.en.md"
-      },
-      "summary": {
-        "zh-CN": "网页端架构、MSP/WCH ISP 协议与 UI 体系",
-        "en": "Web architecture, MSP/WCH ISP protocols, and UI system"
-      }
-    },
-    {
       "id": "feedback",
+      "category": "support",
       "title": {
         "zh-CN": "问题反馈",
         "en": "Feedback"
@@ -60,6 +112,22 @@
       "summary": {
         "zh-CN": "Bug 反馈与功能建议渠道（QQ 群、邮箱、GitHub Issue）",
         "en": "Channels for bug reports and feature requests (QQ group, email, GitHub Issues)"
+      }
+    },
+    {
+      "id": "changelog",
+      "category": "changelog",
+      "title": {
+        "zh-CN": "更新日志",
+        "en": "Changelog"
+      },
+      "file": {
+        "zh-CN": "docs/changelog.md",
+        "en": "docs/changelog.en.md"
+      },
+      "summary": {
+        "zh-CN": "网页配置器、固件与硬件 PCB 各版本演进记录",
+        "en": "Release history for web configurator, firmware, and hardware PCB"
       }
     }
   ]
