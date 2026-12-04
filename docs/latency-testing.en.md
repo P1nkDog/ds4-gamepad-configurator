@@ -58,19 +58,70 @@ python tools/latency_benchmark/plot_report.py tools/local/captures/button_r3_8k_
 
 ---
 
-## 4. Oscilloscope Data Downloads
+## 4. Measured Benchmark Results & Raw Data Downloads
 
-> **Pending Assets**: Download links for raw oscilloscope captures and test conditions will be added once files are placed in `docs/`.
+The following 4 datasets were captured on firmware commit `f1b7011d` with **JIT Late-Loading enabled**, using a logic analyzer at **100 MHz for 10 s** (`1,000,000,000` samples per run) across **1kHz vs. 8kHz** and **Button (`R3/PE1`) vs. Stick (`RX/PA6`)**.
 
-- **8kHz + JIT Enabled (Button / Stick) Raw Data**: `[Pending: oscilloscope data download link]`
-- **8kHz Compatible / 1kHz Baseline Data**: `[Pending: baseline data download link]`
+### 4.1 Summary of Measured Metrics
+
+| Condition | Target | Effective Rate | NAKs | E2E Min | E2E Mean | E2E P50 | E2E P95 | E2E P99 | E2E Max | JIT Lead P50 | CPU+ADC Mean |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **8kHz + JIT** | Button (`R3`) | `7999.38 Hz` | 2 (`0.0025%`) | `31.28 μs` | **`92.09 μs`** | `93.87 μs` | `138.58 μs` | `139.11 μs` | `139.51 μs` | `32.03 μs` | `17.39 μs` |
+| **8kHz + JIT** | Stick (`RX`) | `7998.58 Hz` | 5 (`0.0063%`) | `46.82 μs` | **`107.90 μs`** | `109.25 μs` | `154.51 μs` | `155.04 μs` | `409.76 μs` | `47.86 μs` | `17.07 μs` |
+| **1kHz + JIT** | Button (`R3`) | `999.97 Hz` | 0 (`0.0000%`) | `49.62 μs` | **`533.95 μs`** | `534.27 μs` | `979.43 μs` | `1013.29 μs` | `1014.82 μs` | `32.05 μs` | `17.46 μs` |
+| **1kHz + JIT** | Stick (`RX`) | `999.97 Hz` | 0 (`0.0000%`) | `63.19 μs` | **`547.65 μs`** | `547.45 μs` | `992.43 μs` | `1013.89 μs` | `1015.24 μs` | `32.43 μs` | `17.14 μs` |
+
+> **Key Takeaways**:
+> - **8kHz + JIT**: Button E2E latency averages **`92.09 μs` (0.092 ms)** and Stick E2E latency averages **`107.90 μs` (0.108 ms)**; press (`91.81 μs`) and release (`92.38 μs`) are virtually symmetric.
+> - **1kHz + JIT**: Bounded by the `1000 μs` USB frame period, asynchronous inputs wait ~0.5 frame (`~500 μs`) on average plus JIT lead time, yielding `533.95 μs` (button) and `547.65 μs` (stick).
+> - **Per-Frame Processing**: Single-frame `CPU+ADC` sampling & packing consistently takes only **`~17.1–17.5 μs`**.
+
+### 4.2 Raw `.sr` Captures & Verification Files
+
+All raw captures (sigrok `.sr`, PulseView `.pvs`) and parsed outputs (`summary.json`, `e2e_events.csv`) are stored under `docs/data/latency_261204/` for download and independent verification via PulseView or `analyze_sr.py`:
+
+| Run | Raw Capture (`.sr`) | PulseView Session (`.pvs`) | Summary (`.json`) | Event Log (`.csv`) |
+|---|---|---|---|---|
+| **8kHz + JIT Button (`R3`)** | [8k-jit-BUTTON-f1b7011d.sr](data/latency_261204/8k-jit-BUTTON-f1b7011d.sr) | [8k-jit-BUTTON-f1b7011d.pvs](data/latency_261204/8k-jit-BUTTON-f1b7011d.pvs) | [summary.json](data/latency_261204/8k-jit-button/summary.json) | [e2e_events.csv](data/latency_261204/8k-jit-button/e2e_events.csv) |
+| **8kHz + JIT Stick (`RX`)** | [8k-jit-STICK-f1b7011d.sr](data/latency_261204/8k-jit-STICK-f1b7011d.sr) | [8k-jit-STICK-f1b7011d.pvs](data/latency_261204/8k-jit-STICK-f1b7011d.pvs) | [summary.json](data/latency_261204/8k-jit-stick/summary.json) | [e2e_events.csv](data/latency_261204/8k-jit-stick/e2e_events.csv) |
+| **1kHz + JIT Button (`R3`)** | [1k-jit-BUTTON-f1b7011d.sr](data/latency_261204/1k-jit-BUTTON-f1b7011d.sr) | [1k-jit-BUTTON-f1b7011d.pvs](data/latency_261204/1k-jit-BUTTON-f1b7011d.pvs) | [summary.json](data/latency_261204/1k-jit-button/summary.json) | [e2e_events.csv](data/latency_261204/1k-jit-button/e2e_events.csv) |
+| **1kHz + JIT Stick (`RX`)** | [1k-jit-STICK-f1b7011d.sr](data/latency_261204/1k-jit-STICK-f1b7011d.sr) | [1k-jit-STICK-f1b7011d.pvs](data/latency_261204/1k-jit-STICK-f1b7011d.pvs) | [summary.json](data/latency_261204/1k-jit-stick/summary.json) | [e2e_events.csv](data/latency_261204/1k-jit-stick/e2e_events.csv) |
 
 ---
 
 ## 5. Data Analysis Charts
 
-> **Pending Assets**: Oscilloscope screenshots and [`plot_report.py`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/tools/latency_benchmark/plot_report.py) / [`compare_runs.py`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/tools/latency_benchmark/compare_runs.py) charts will be embedded here.
+The charts below were generated directly from the four `.sr` captures above using [`plot_report.py`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/tools/latency_benchmark/plot_report.py) and [`compare_runs.py`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/tools/latency_benchmark/compare_runs.py).
 
-- **E2E Latency Distribution & CDF**: `[Pending: distribution & CDF chart]`
-- **Oscilloscope Trigger Waveform**: `[Pending: oscilloscope waveform screenshot]`
-- **8kHz USB ACK Period & JIT Margin**: `[Pending: USB ACK & margin chart]`
+### 5.1 1kHz vs. 8kHz Cross-Run Comparison (Button & Stick)
+
+![1kHz vs 8kHz Button and Stick E2E Latency Comparison](images/latency/comparison_all.png)
+
+### 5.2 8kHz + JIT Button (`R3/PE1`) Detailed Charts
+
+- **E2E Latency Distribution & CDF**:
+  ![8kHz JIT Button E2E Latency Distribution and CDF](images/latency/8k-jit-button/01_e2e_latency_dist.png)
+- **8kHz USB ACK Period & JIT Margin**:
+  ![8kHz JIT Button USB ACK Period and JIT Margin](images/latency/8k-jit-button/03_usb_ack_and_margin.png)
+- **4-Channel Zoomed Trigger Waveform**:
+  ![8kHz JIT Button 4-Channel Zoomed Waveform](images/latency/8k-jit-button/04_waveform_zoom.png)
+- **10 s Full Timeline**:
+  ![8kHz JIT Button 10s Timeline](images/latency/8k-jit-button/02_e2e_and_jit_timeline.png)
+
+### 5.3 8kHz + JIT Stick (`RX/PA6`) Detailed Charts
+
+- **E2E Latency Distribution & CDF**:
+  ![8kHz JIT Stick E2E Latency Distribution and CDF](images/latency/8k-jit-stick/01_e2e_latency_dist.png)
+- **8kHz USB ACK Period & JIT Margin**:
+  ![8kHz JIT Stick USB ACK Period and JIT Margin](images/latency/8k-jit-stick/03_usb_ack_and_margin.png)
+- **4-Channel Zoomed Trigger Waveform**:
+  ![8kHz JIT Stick 4-Channel Zoomed Waveform](images/latency/8k-jit-stick/04_waveform_zoom.png)
+- **10 s Full Timeline**:
+  ![8kHz JIT Stick 10s Timeline](images/latency/8k-jit-stick/02_e2e_and_jit_timeline.png)
+
+### 5.4 1kHz + JIT Baseline Latency Distributions
+
+- **1kHz + JIT Button (`R3/PE1`) Distribution & CDF**:
+  ![1kHz JIT Button E2E Latency Distribution and CDF](images/latency/1k-jit-button/01_e2e_latency_dist.png)
+- **1kHz + JIT Stick (`RX/PA6`) Distribution & CDF**:
+  ![1kHz JIT Stick E2E Latency Distribution and CDF](images/latency/1k-jit-stick/01_e2e_latency_dist.png)

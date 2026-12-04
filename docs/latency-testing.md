@@ -72,19 +72,70 @@ python tools/latency_benchmark/compare_runs.py tools/local/captures/button_r3_8k
 
 ---
 
-## 4. 示波器实测数据下载
+## 4. 实测数据示例与原始文件下载
 
-> **待补充素材**：待实测示波器数据文件上传至 `docs/` 目录后，在此补充下载链接与测试条件说明（回报率、JIT 开关状态、测试轴/按键）。
+以下为固件版本 `f1b7011d` 在 **开启 JIT 极速晚装填** 条件下，使用逻辑分析仪（100 MHz 采样率、连续采集 10 s）测得的 **1kHz vs 8kHz**、**按键（`R3/PE1`）vs 摇杆（`RX/PA6`）** 4 组实测对照数据，可供参考与复现验证。
 
-- **8kHz + JIT 开启（按键 / 摇杆）示波器原始数据**：`[待补充：示波器数据下载链接]`
-- **8kHz 兼容模式 / 1kHz 对照组数据**：`[待补充：对照组数据下载链接]`
+### 4.1 四组实测核心指标汇总
+
+| 测试条件 | 目标 | 有效回报率 | NAK 次数 | E2E Min | E2E Mean | E2E P50 | E2E P95 | E2E P99 | E2E Max | JIT 提前量 P50 | CPU+ADC 耗时 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **8kHz + JIT** | 按键 (`R3`) | `7999.38 Hz` | 2 (`0.0025%`) | `31.28 μs` | **`92.09 μs`** | `93.87 μs` | `138.58 μs` | `139.11 μs` | `139.51 μs` | `32.03 μs` | `17.39 μs` |
+| **8kHz + JIT** | 摇杆 (`RX`) | `7998.58 Hz` | 5 (`0.0063%`) | `46.82 μs` | **`107.90 μs`** | `109.25 μs` | `154.51 μs` | `155.04 μs` | `409.76 μs` | `47.86 μs` | `17.07 μs` |
+| **1kHz + JIT** | 按键 (`R3`) | `999.97 Hz` | 0 (`0.0000%`) | `49.62 μs` | **`533.95 μs`** | `534.27 μs` | `979.43 μs` | `1013.29 μs` | `1014.82 μs` | `32.05 μs` | `17.46 μs` |
+| **1kHz + JIT** | 摇杆 (`RX`) | `999.97 Hz` | 0 (`0.0000%`) | `63.19 μs` | **`547.65 μs`** | `547.45 μs` | `992.43 μs` | `1013.89 μs` | `1015.24 μs` | `32.43 μs` | `17.14 μs` |
+
+> **结果说明**：
+> - **8kHz + JIT**：按键端到端平均延迟 **`92.09 μs`（0.092 ms）**，摇杆端到端平均延迟 **`107.90 μs`（0.108 ms）**；按下（`91.81 μs`）与松开（`92.38 μs`）基本对称。
+> - **1kHz + JIT**：受限于 `1000 μs` USB 帧周期，随机异步输入平均等待约半个周期（`~500 μs`），加上 JIT 提前量后按键均值 `533.95 μs`、摇杆均值 `547.65 μs`。
+> - **单帧处理耗时**：无论 1kHz 还是 8kHz，单帧 `CPU+ADC` 采样组包仅需 **`~17.1–17.5 μs`**。
+
+### 4.2 原始 `.sr` 波形与分析明细下载
+
+所有原始采集文件（sigrok `.sr`、PulseView 会话 `.pvs`）及脚本解析产物（`summary.json`、`e2e_events.csv`、`report.md`）均已随文档存放在 `docs/data/latency_261204/` 目录下，可直接下载并用 PulseView 打开或使用 `analyze_sr.py` 复现验证：
+
+| 测试组 | 原始波形 (`.sr`) | PulseView 会话 (`.pvs`) | 统计摘要 (`.json`) | 逐帧事件明细 (`.csv`) |
+|---|---|---|---|---|
+| **8kHz + JIT 按键 (`R3`)** | [8k-jit-BUTTON-f1b7011d.sr](data/latency_261204/8k-jit-BUTTON-f1b7011d.sr) | [8k-jit-BUTTON-f1b7011d.pvs](data/latency_261204/8k-jit-BUTTON-f1b7011d.pvs) | [summary.json](data/latency_261204/8k-jit-button/summary.json) | [e2e_events.csv](data/latency_261204/8k-jit-button/e2e_events.csv) |
+| **8kHz + JIT 摇杆 (`RX`)** | [8k-jit-STICK-f1b7011d.sr](data/latency_261204/8k-jit-STICK-f1b7011d.sr) | [8k-jit-STICK-f1b7011d.pvs](data/latency_261204/8k-jit-STICK-f1b7011d.pvs) | [summary.json](data/latency_261204/8k-jit-stick/summary.json) | [e2e_events.csv](data/latency_261204/8k-jit-stick/e2e_events.csv) |
+| **1kHz + JIT 按键 (`R3`)** | [1k-jit-BUTTON-f1b7011d.sr](data/latency_261204/1k-jit-BUTTON-f1b7011d.sr) | [1k-jit-BUTTON-f1b7011d.pvs](data/latency_261204/1k-jit-BUTTON-f1b7011d.pvs) | [summary.json](data/latency_261204/1k-jit-button/summary.json) | [e2e_events.csv](data/latency_261204/1k-jit-button/e2e_events.csv) |
+| **1kHz + JIT 摇杆 (`RX`)** | [1k-jit-STICK-f1b7011d.sr](data/latency_261204/1k-jit-STICK-f1b7011d.sr) | [1k-jit-STICK-f1b7011d.pvs](data/latency_261204/1k-jit-STICK-f1b7011d.pvs) | [summary.json](data/latency_261204/1k-jit-stick/summary.json) | [e2e_events.csv](data/latency_261204/1k-jit-stick/e2e_events.csv) |
 
 ---
 
 ## 5. 数据分析图
 
-> **待补充素材**：待补充示波器截图与 [`plot_report.py`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/tools/latency_benchmark/plot_report.py) / [`compare_runs.py`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/tools/latency_benchmark/compare_runs.py) 生成的高分辨率数据分析图。
+以下图表由 [`plot_report.py`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/tools/latency_benchmark/plot_report.py) 与 [`compare_runs.py`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/tools/latency_benchmark/compare_runs.py) 基于上述 4 组 `.sr` 数据自动生成。
 
-- **端到端延迟分布与 CDF 曲线**：`[待补充：延迟分布与 CDF 图]`
-- **示波器实测触发波形截图**：`[待补充：示波器波形截图]`
-- **8kHz USB ACK 周期与 JIT 晚装填裕量图**：`[待补充：USB ACK 与裕量分析图]`
+### 5.1 1kHz vs 8kHz（按键 / 摇杆）横向对比
+
+![1kHz vs 8kHz 按键与摇杆端到端延迟横向对比](images/latency/comparison_all.png)
+
+### 5.2 8kHz + JIT 按键（`R3/PE1`）详细分析
+
+- **端到端延迟分布与 CDF 曲线**：
+  ![8kHz JIT 按键端到端延迟分布与 CDF](images/latency/8k-jit-button/01_e2e_latency_dist.png)
+- **8kHz USB ACK 周期与 JIT 晚装填裕量**：
+  ![8kHz JIT 按键 USB ACK 周期与裕量](images/latency/8k-jit-button/03_usb_ack_and_margin.png)
+- **4 通道局部触发放大波形**：
+  ![8kHz JIT 按键 4 通道局部放大波形](images/latency/8k-jit-button/04_waveform_zoom.png)
+- **10 秒全程时间序列**：
+  ![8kHz JIT 按键 10 秒时间序列](images/latency/8k-jit-button/02_e2e_and_jit_timeline.png)
+
+### 5.3 8kHz + JIT 摇杆（`RX/PA6`）详细分析
+
+- **端到端延迟分布与 CDF 曲线**：
+  ![8kHz JIT 摇杆端到端延迟分布与 CDF](images/latency/8k-jit-stick/01_e2e_latency_dist.png)
+- **8kHz USB ACK 周期与 JIT 晚装填裕量**：
+  ![8kHz JIT 摇杆 USB ACK 周期与裕量](images/latency/8k-jit-stick/03_usb_ack_and_margin.png)
+- **4 通道局部触发放大波形**：
+  ![8kHz JIT 摇杆 4 通道局部放大波形](images/latency/8k-jit-stick/04_waveform_zoom.png)
+- **10 秒全程时间序列**：
+  ![8kHz JIT 摇杆 10 秒时间序列](images/latency/8k-jit-stick/02_e2e_and_jit_timeline.png)
+
+### 5.4 1kHz + JIT 对照组延迟分布
+
+- **1kHz + JIT 按键（`R3/PE1`）分布与 CDF**：
+  ![1kHz JIT 按键端到端延迟分布与 CDF](images/latency/1k-jit-button/01_e2e_latency_dist.png)
+- **1kHz + JIT 摇杆（`RX/PA6`）分布与 CDF**：
+  ![1kHz JIT 摇杆端到端延迟分布与 CDF](images/latency/1k-jit-stick/01_e2e_latency_dist.png)
