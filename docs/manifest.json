@@ -18,6 +18,21 @@
       }
     },
     {
+      "id": "faq",
+      "title": {
+        "zh-CN": "常见问题",
+        "en": "FAQ"
+      },
+      "file": {
+        "zh-CN": "docs/faq.md",
+        "en": "docs/faq.en.md"
+      },
+      "summary": {
+        "zh-CN": "硬件打样焊接、固件烧录、配置器连接与 8kHz 测速排查",
+        "en": "PCB & soldering, firmware flashing, configurator connection, and 8kHz testing"
+      }
+    },
+    {
       "id": "technical",
       "title": {
         "zh-CN": "技术文档",
@@ -30,6 +45,21 @@
       "summary": {
         "zh-CN": "网页端架构、MSP/WCH ISP 协议与 UI 体系",
         "en": "Web architecture, MSP/WCH ISP protocols, and UI system"
+      }
+    },
+    {
+      "id": "feedback",
+      "title": {
+        "zh-CN": "问题反馈",
+        "en": "Feedback"
+      },
+      "file": {
+        "zh-CN": "docs/feedback.md",
+        "en": "docs/feedback.en.md"
+      },
+      "summary": {
+        "zh-CN": "Bug 反馈与功能建议渠道（QQ 群、邮箱、GitHub Issue）",
+        "en": "Channels for bug reports and feature requests (QQ group, email, GitHub Issues)"
       }
     }
   ]
