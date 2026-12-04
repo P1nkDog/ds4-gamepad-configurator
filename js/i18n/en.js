@@ -259,7 +259,7 @@ export default {
         statusDisconnected: 'Disconnected',
         guideTitle: 'Flashing Guide',
         guideIntro: 'Before flashing, bind the WinUSB driver so the browser can access the chip.',
-        guideStep1: 'Slide the <b>BOOT1</b> switch on the bottom of the board to <b>1</b>',
+        guideStep1: 'Slide the <b>BOOT0</b> switch on the bottom of the board to <b>1</b>',
         guideStep2: 'Connect the board to your PC via USB',
         guideStep3: 'Download and install <a href="https://zadig.akeo.ie/" target="_blank" rel="noopener noreferrer">Zadig</a>',
         guideStep4: 'Double-click to open Zadig',
@@ -273,7 +273,7 @@ export default {
         guideStep8: 'Return to this page, click Connect in the top-right, choose the WinChipHead device, and click Connect',
         guideAlt5: 'Select WinChipHead device in browser picker',
         guideStep9: 'You are now connected and ready to flash',
-        guideNote: '<b>After flashing completes, slide BOOT1 back to 0 and power-cycle the board so it boots into the new firmware.</b>',
+        guideNote: '<b>After flashing completes, slide BOOT0 back to 0 and power-cycle the board so it boots into the new firmware.</b>',
     },
     serial: {
         unsupported: 'Web Serial API is not supported in this browser. Please use Chrome or Edge.',

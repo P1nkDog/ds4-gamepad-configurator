@@ -259,7 +259,7 @@ export default {
         statusDisconnected: '未连接',
         guideTitle: '固件烧录指南',
         guideIntro: '固件烧录前需要为芯片更改驱动以连接浏览器。',
-        guideStep1: '将主板底下的 <b>BOOT1</b> 开关拨到 <b>1</b>',
+        guideStep1: '将主板底下的 <b>BOOT0</b> 开关拨到 <b>1</b>',
         guideStep2: '用 USB 线连接到电脑',
         guideStep3: '下载并安装 <a href="https://zadig.akeo.ie/" target="_blank" rel="noopener noreferrer">Zadig</a>',
         guideStep4: '双击打开 Zadig',
@@ -273,7 +273,7 @@ export default {
         guideStep8: '回到网页，点击右上角的连接按钮，在右上角的框框里面选择“来自 WinChipHead 的未知设备”，然后点击连接',
         guideAlt5: '浏览器设备选择框中选择 WinChipHead 设备',
         guideStep9: '即可连接上设备进行烧录',
-        guideNote: '<b>烧录完成后，请把 BOOT1 拨回 0 再重新上电，设备才会以新固件正常启动。</b>',
+        guideNote: '<b>烧录完成后，请把 BOOT0 拨回 0 再重新上电，设备才会以新固件正常启动。</b>',
     },
     serial: {
         unsupported: '此浏览器不支持 Web Serial API，请使用 Chrome 或 Edge 浏览器',
