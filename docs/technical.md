@@ -8,12 +8,12 @@
 
 ## 1. 系统总览与核心源码清单
 
-整个系统由 **MCU 固件（`CH32V307VCT6`）** 与 **零构建网页配置器（`dsv4/`）** 两端组成，依据设备所处模式通过三条互不干扰的 USB 通道交互：
+整个系统由 **MCU 固件（[8khz-ds4-gamepad-ch32v307](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307)）** 与 **零构建网页配置器（[ds4-gamepad-configurator](https://github.com/P1nkDog/ds4-gamepad-configurator)）** 两端组成，依据设备所处模式通过三条互不干扰的 USB 通道交互：
 
 | 运行模式 | USB 身份 / 接口 | 网页端核心文件 | 固件端核心文件 |
 |---|---|---|---|
 | **游戏模式 (HID)** | DS4 手柄 (`054C:09CC`, 480 Mbps USBHS) | [`js/cdc_switch.js`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/js/cdc_switch.js)（WebHID 软切） | [`firmware/App/main.c`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/firmware/App/main.c)、[`Driver/ds4/ds4_driver.c`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/firmware/Driver/ds4/ds4_driver.c)、[`Driver/gamepad/gamepad.c`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/firmware/Driver/gamepad/gamepad.c)、[`Driver/usb/usb_jit.c`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/firmware/Driver/usb/usb_jit.c) |
-| **配置模式 (CDC)** | 虚拟串口 (`0331:0001`, MSP v1) | [`js/serial.js`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/js/serial.js)、[`js/msp.js`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/js/msp.js)、[`js/pages/config.js`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/js/pages/config.js)、[`js/profile_io.js`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/js/profile_io.js)、`js/tabs/*` | [`firmware/Driver/cdc/cdc_driver.c`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/firmware/Driver/cdc/cdc_driver.c)、[`Driver/msp/msp_handler.c`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/firmware/Driver/msp/msp_handler.c)、[`Config/config.c`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/firmware/Config/config.c) |
+| **配置模式 (CDC)** | 虚拟串口 (`0331:0001`, MSP v1) | [`js/serial.js`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/js/serial.js)、[`js/msp.js`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/js/msp.js)、[`js/pages/config.js`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/js/pages/config.js)、[`js/profile_io.js`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/js/profile_io.js)、[`js/tabs/`](https://github.com/P1nkDog/ds4-gamepad-configurator/tree/main/js/tabs) | [`firmware/Driver/cdc/cdc_driver.c`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/firmware/Driver/cdc/cdc_driver.c)、[`Driver/msp/msp_handler.c`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/firmware/Driver/msp/msp_handler.c)、[`Config/config.c`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/firmware/Config/config.c) |
 | **烧录模式 (ISP)** | WCH Bootloader (`4348:55E0`) | [`js/webusb.js`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/js/webusb.js)、[`js/protocol.js`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/js/protocol.js)、[`js/flasher.js`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/js/flasher.js)、[`js/format.js`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/js/format.js)、[`js/pages/flash.js`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/js/pages/flash.js) | 芯片内置 Bootloader（`BOOT0 = 1` 进入） |
 
 ---
@@ -21,6 +21,8 @@
 ## 2. 固件端架构
 
 ### 2.1 目录结构
+
+源码目录：[`firmware/`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/tree/master/firmware)
 
 ```text
 firmware/
@@ -59,10 +61,10 @@ firmware/
 
 ### 3.1 零构建原生 ES Module 结构
 
-网页端无框架、无打包器，[`index.html`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/index.html) 直接加载原生 ES Module：
+网页端无框架、无打包器，[`index.html`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/index.html) 直接加载原生 ES Module（源码仓库：[ds4-gamepad-configurator](https://github.com/P1nkDog/ds4-gamepad-configurator)）：
 
 ```text
-dsv4/
+ds4-gamepad-configurator/
 ├── index.html                  # 入口壳：侧边栏、主题防白闪脚本、弹窗、安全上下文提示
 ├── css/style.css               # 全局样式与明暗双主题 CSS 变量（默认深色）
 ├── docs/                       # 文档清单 manifest.json 与中英双语 Markdown 文档
@@ -82,9 +84,9 @@ dsv4/
 
 ### 3.2 页面路由与连接隔离
 
-- 切换进入 **`config`（配置）** 或 **`flash`（烧录）** 时，`app.js` 自动断开现有串口与 WebUSB 连接，避免模式冲突；切入 **`home`（欢迎）** 或 **`docs`（文档）** 则保持连接不断开。
+- 切换进入 **`config`（配置）** 或 **`flash`（烧录）** 时，[`js/app.js`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/js/app.js) 自动断开现有串口与 WebUSB 连接，避免模式冲突；切入 **`home`（欢迎）** 或 **`docs`（文档）** 则保持连接不断开。
 - 切换中英文或明暗主题时，通过 `preserveState: true` 原地重绘 DOM，不断开正在连接的设备；在烧录、配置读写或宏录制期间自动锁定语言切换按钮，防止状态竞争。
 
 ### 3.3 文档中心架构（[`js/pages/docs.js`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/js/pages/docs.js) + [`js/utils/markdown.js`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/js/utils/markdown.js)）
 
-- 从 `./docs/manifest.json` 动态读取分类与双语文档条目，支持顶栏分类筛选、二级双栏阅读器（正文 + 右侧粘性 TOC）、正文图片灯箱放大、代码块一键复制及站内 `.md` 相对路径无刷新跳转。
+- 从 [`docs/manifest.json`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/docs/manifest.json) 动态读取分类与双语文档条目，支持顶栏分类筛选、二级双栏阅读器（正文 + 右侧粘性 TOC）、正文图片灯箱放大、代码块一键复制及站内 `.md` 相对路径无刷新跳转。
