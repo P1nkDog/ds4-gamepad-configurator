@@ -1,153 +1,81 @@
 # DS4 手柄配置器
 
-基于 CH32V307 的 8kHz DS4 手柄配套网页工具。纯浏览器端运行，无需安装、无需后端——用 **Web Serial** 配置参数，用 **WebUSB** 烧录固件。
+**插上就能用的 8000Hz PS4 手柄配套网页工具** —— 打开 Chrome / Edge 浏览器就能改键、录宏、校准摇杆、切换 8kHz 回报率和升级固件，不用在本机安装任何软件。
 
-`v0.2.0` · **在线版：** <https://p1nkdog.github.io/ds4-gamepad-configurator/> · 配套固件：[8khz-ds4-gamepad-ch32v307](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307)
+`v0.2.0` · **在线版：** <https://p1nkdog.github.io/ds4-gamepad-configurator/> · **硬件与固件仓库：** [8khz-ds4-gamepad-ch32v307](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307)
 
 [English](./README.md) | 中文
 
 ---
 
-## 快速开始
+## 一、快速上手
 
-### 前提
+> **准备条件**：使用电脑端的 **Chrome 或 Edge（89+）** 浏览器，准备一根**支持数据传输**的 Type-C 线。
 
-- **Chrome 或 Edge 89+**（必须支持 WebUSB 与 Web Serial）
-- 页面必须通过 **`https://`** 或 **`http://localhost`** 访问，不能直接双击 `index.html`
-- Windows 首次烧录需要 [Zadig](https://zadig.akeo.ie/) 安装一次 WinUSB 驱动
+### 按键排线适配说明
 
-### 0. 打开网页（二选一）
+本主板需搭配按键排线使用，支持以下排线：
+- **PS4 原装排线**
+- **花明楼 V2.1 排线** / **V3SU 排线**
+- **开源排线**：[helloworldztr](https://oshwhub.com/helloworldztr) 开源的 [ProShock ps4 FPC开源排线 - 立创开源硬件平台](https://oshwhub.com/helloworldztr/project_vedmiblb)
 
-**方式一：用在线版**
+![花明楼 DS4 FPC AIO V2.1 排线](docs/images/花明楼排线.png)
 
-直接用 Chrome / Edge 打开 **<https://p1nkdog.github.io/ds4-gamepad-configurator/>**，本机不需要装任何东西。
+> **提示**：作者目前**仅用花明楼 V2.1 排线实际测试过**，其余排线均未实测，选用时请自行核对兼容性。
 
-**方式二：在本机运行**（离线使用，或改了代码想马上看效果）
+### 情况 A：板子已有固件，我想改键 / 调摇杆 / 设 8kHz
 
-浏览器不允许用 `file://` 直接打开这类页面，所以要起一个本地小服务器。前提是本机装有 **Python 3 或 Node.js**（二选一，Python 更常见）。
+1. **直接插上线**：用 USB 线把手柄连到电脑（默认即为 PS4 手柄模式，无需装任何驱动）。
+2. **打开网页并连接**：用 Chrome / Edge 打开在线配置器 <https://p1nkdog.github.io/ds4-gamepad-configurator/>，点击右上角 **「连接」**。
+   - **免拔插自动切换**：在弹窗里选中手柄授权后，网页会自动把手柄切入配置模式并连上。
+   - **兜底方式**：如果自动切换未响应，拔掉 USB 线，**按住手柄 `Share` 键不放再插回电脑**，然后再点「连接」选择串口。
+3. **保存生效**：所有修改先暂存在网页中，改完后务必点击顶部的 **「保存」** 写入主板。
+   - 如果修改了 **USB 回报率**（如切换到 `8000 Hz`），保存后还需点击 **「断开并重启」** 才会生效。
 
-1. 下载整个项目：在 GitHub 页面点 **`Code` → `Download ZIP`**，解压到任意目录。
-   ⚠️ 要解压出**整个文件夹**——页面需要加载 `js/`、`css/`、`images/`，只拷 `index.html` 是打不开的。
-2. 打开终端并进入这个文件夹。Windows 最快的办法：在资源管理器打开该文件夹，点一下地址栏、输入 `cmd` 回车。
-3. 启动本地服务器（按你装的环境选一条）：
+### 情况 B：刚焊好的空板，或需要升级固件
 
-   ```bash
-   # 有 Python 3（Windows 用 python，macOS / Linux 用 python3）
-   python -m http.server 8080
-
-   # 或者有 Node.js
-   npx serve -l 8080
-   ```
-
-4. 浏览器打开 `http://localhost:8080`；要停止时在终端按 **`Ctrl + C`**。
-
-> ⚠️ **不要双击 `index.html`**。那会以 `file://` 打开，脚本模块被浏览器安全策略拦掉，页面一片空白。必须通过 `http://localhost` 访问。
-
-**提示「不是内部或外部命令」？** 说明本机还没装 Python。到 [python.org/downloads](https://www.python.org/downloads/) 下载安装，**安装第一页记得勾上 `Add python.exe to PATH`**，装完重新打开终端再试。
-
-### 1. 烧录固件（仅首次）
-
-1. 主板底下的 **BOOT1** 开关拨到 **1**
-2. 用 USB 线连接电脑
-3. 下载并安装 [Zadig](https://zadig.akeo.ie/)
-4. 打开 Zadig → `Options` → `List All Devices`
-5. 在设备下拉框里选中 **USB ID 为 `4348 55E0`** 的设备，为其安装 **WinUSB** 驱动
-6. 等待安装完成
-7. 进入网页「固件烧录」页，点右上角 **[连接]**，选择「来自 WinChipHead 的未知设备」
-8. 选固件（本地文件，或「在线烧录」里列出的版本）→ 点 **[烧录]**
-9. **把 BOOT1 拨回 0，重新上电**
-
-### 2. 进入配置模式
-
-按住手柄的 **Share** 按键（触摸板左上角那个键），再插入 USB 线；或按 **RST** 键。主板会以 CDC 模式启动。
-
-### 3. 配置与保存
-
-改动只存在于内存，**必须点底边栏的 [保存]** 才会写入设备。改完回报率还要点 **[重启设备]**。
+1. **进入烧录模式**：把主板底部的 **`BOOT0`** 滑动开关拨到 **`1`**，再插上 USB 线连接电脑。
+2. **安装一次驱动（仅 Windows 首次）**：下载打开 [Zadig](https://zadig.akeo.ie/) → 点击 `Options` → `List All Devices` → 在下拉框找到 USB ID 为 **`4348 55E0`** 的设备，安装 **WinUSB** 驱动。
+3. **网页烧录**：打开配置器的 **「固件烧录」** 页面，点击右上角 **「连接」** 并选择「来自 WinChipHead 的未知设备」；在「在线烧录」选好固件（或「本地烧录」拖入 `.bin/.hex/.elf`），点击 **「烧录」**。
+4. **恢复正常启动**：烧录完成后拔掉线，**把 `BOOT0` 开关拨回 `0`** 再重新插线，即可作为 PS4 手柄正常使用。
 
 ---
 
-## 功能说明
+## 二、你能用配置器做什么
 
-| 页面 / Tab | 能做什么 | 状态 |
-|---|---|---|
-| **按键** | 查看固件中写死的按键映射 | 只读 |
-| **摇杆** | 死区（0–50%）、四轴中心/行程手动校准、四步校准向导、实时波形 | 可配置（死区为全局单值） |
-| **扳机** | 扳机曲线与死区 | 占位——当前固件为数字扳机 |
-| **主板** | 回报率 250 / 500 / 1k / 2k / 4k / 8kHz、设备信息、重启设备 | 可配置 |
-| **本地烧录** | 选择 `.bin` / `.hex` / `.elf` 烧录，可选擦除 / 校验 / 重置 / 解除保护 | 可用 |
-| **在线烧录** | 从站点 `firmware/` 目录选版本烧录，带 SHA-256 校验 | 可用 |
-
----
-
-## 常见问题
-
-**页面白屏、图片不出来？**
-用 `file://` 直接打开了。必须通过 HTTP 访问。
-
-**点「连接」没有任何反应？**
-浏览器不支持，或地址不是安全上下文。用 Chrome/Edge，且地址是 `https://` 或 `localhost`。
-
-**连接成功但设备无响应？**
-设备不在配置模式。按住 **Share** 插 USB（或按 **RST**），再重新连接。
-
-**手柄能当 PS4 手柄用，但网页连不上？**
-正常插线是 HID 手柄模式，配置需要 CDC 模式，两者只能二选一。
-
-**改了参数没生效？**
-没点底边栏 **[保存]**。改的是回报率的话，保存后还要点 **[重启设备]**。
-
-**烧完设备不启动？**
-BOOT1 还停在 1。拨回 0 再重新上电。
-
-**在线烧录列表是空的？**
-`firmware/manifest.json` 没有条目。维护方法见 [`technical.md`](./docs/technical.md) 里的固件版本维护一节。
+| 页面 / 功能 | 玩家可以怎么用 |
+|---|---|
+| **按键** | **26 路按键自由重映射**（含 8 路扩展背键 `BTN1~BTN8`），支持单键、多键同时触发（组合键）与禁用，并可单独调节 `0~50 ms` 按键消抖。 |
+| **摇杆** | 左右摇杆**独立死区**设置、**四轴独立反转**（若摇杆输出方向相反可直接在网页勾选反转；注意 TMR / 霍尔摇杆仍须购买 **PS5/DualSense 规格**，装错 PS4 规格会烧毁传感器）、**4 步摇杆校准向导**与实时坐标波形预览。 |
+| **宏** | **8 组独立宏槽位**，支持直接用手柄**在线实时录制**，也可手动逐行编辑按键与延迟，默认开启触发屏蔽（防原生按键冲突）。 |
+| **主板** | 管理 **4 套独立配置**（自定义名称、JSON 导入导出与全板备份）；开启 **盲切** 后可在游戏中长按 `Share + △/□/○/×` 满 3 秒切配置；切换 **250Hz ~ 8000Hz 回报率** 与 **极速晚装填 (JIT)**。 |
+| **固件烧录** | 支持浏览器一键在线更新固件，或加载本地固件文件进行全片擦除、烧录与校验。 |
 
 ---
 
-## 技术架构
+## 三、常见速查
 
-```
-┌─────────────────────────┐   ┌─────────────────────────┐   ┌──────────────────┐
-│ 表现层                   │   │ 协议 / 传输层            │   │ 设备（CH32V307） │
-│ app.js      路由 / 主题  │   │ serial.js   Web Serial  │   │ CDC 虚拟串口     │
-│ pages/      4 个页面     │ → │ msp.js      MSP v1      │ → │  → 配置模式      │
-│ components/ 侧栏/弹窗/Tab│   │ webusb.js   USB 传输    │   │ WCH ISP（USB）   │
-│ tabs/       配置 Tab     │   │ protocol.js ISP 命令    │ → │  → Bootloader    │
-│                          │   │ flasher.js  烧录流程    │   │  4348:55E0       │
-└─────────────────────────┘   └─────────────────────────┘   └──────────────────┘
+- **打开本地文件页面空白？** 不能直接双击 `index.html`，请直接访问在线版或按文末方式起本地 HTTP 服务。
+- **点「连接」没反应？** 请确认使用的是 **Chrome / Edge**，且连接的是数据线而非纯充电线。
+- **手柄能玩游戏但网页连不上？** 先检查是否授权了弹窗；若仍失败，**按住 `Share` 键插 USB** 强制进入配置模式再连。
+- **改了参数/回报率没变化？** 改完必须点 **「保存」**；改回报率后还要点 **「断开并重启」**。
+- **更多硬件焊接排错、测速工具与反馈渠道**：请直接查看网页左侧 **「文档&支持」** 中的 [常见问题](./docs/faq.md) 与 [问题反馈](./docs/feedback.md)。
+
+---
+
+## 四、本地运行与开发参考
+
+本项目采用零构建原生 ES Module（无 `package.json`、无打包器），任意静态托管（HTTPS）即可部署。如需在本地离线运行或调试前端代码：
+
+```bash
+# 在项目根目录任选一种方式启动本地服务器
+python -m http.server 8080
+# 或
+npx serve -l 8080
 ```
 
-| | 配置 | 烧录 |
-|---|---|---|
-| 通道 | Web Serial（CDC 虚拟串口） | WebUSB（WCH ISP，`4348:55E0`） |
-| 协议 | MSP v1，`$M<` / `$M>` + XOR 校验 | WCH ISP 命令 |
-| 设备状态 | 固件正常运行 | **固件未运行**，芯片停在 Bootloader |
-| 入口 | `js/serial.js` → `js/msp.js` | `js/webusb.js` → `js/protocol.js` → `js/flasher.js` |
+启动后在 Chrome / Edge 打开 `http://localhost:8080`（`localhost` 与 `https://` 是 Web Serial / WebUSB 的安全上下文要求）。
 
-两条链无法合并：烧录时芯片在 Bootloader 里，固件中的 MSP 服务端根本不存在，没法用 MSP 下发固件。
-
-零构建——没有 `package.json`、没有打包器、没有框架，`index.html` 直接加载原生 ES Module。协议细节、配置组结构、固件版本维护、已知限制都在 [`technical.md`](./docs/technical.md)。
-
----
-
-## 部署
-
-纯静态站点，把整个目录（含 `firmware/`）传到任意静态托管即可。唯一硬要求是 **HTTPS**——否则 `navigator.usb` 不存在，点「连接」拿不到设备（`localhost` 是唯一例外）。仓库根目录就是站点根目录，GitHub Pages、Nginx、对象存储都能直接用。
-
-本仓库已通过 GitHub Pages 发布在 <https://p1nkdog.github.io/ds4-gamepad-configurator/>。
-
-本地运行方式见「快速开始」第 0 步。
-
----
-
-## 许可证
-
-[GPL-3.0-only](./LICENSE)。可以自由使用、修改、分发，但衍生工程必须同样以 GPL-3.0 开源，且不提供担保。
-
-## 相关链接
-
-- 在线配置器 —— <https://p1nkdog.github.io/ds4-gamepad-configurator/>
-- 固件仓库 —— [P1nkDog/8khz-ds4-gamepad-ch32v307](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307)
-- 技术文档 —— [`technical.md`](./docs/technical.md)
-- 致谢 —— WCH ISP 烧录实现参考 [wchisp-web](https://github.com/P1nkDog/wchisp-web)
+- 协议、固件与网页架构细节：见 [整体架构文档](./docs/technical.md) 与 [MSP 协议指南](./docs/msp-protocol.md)
+- 开源协议：[GPL-3.0-only](./LICENSE)
+- 致谢：WCH ISP 烧录流程移植参考 [wchisp-web](https://github.com/P1nkDog/wchisp-web)

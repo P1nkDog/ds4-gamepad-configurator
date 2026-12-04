@@ -37,7 +37,20 @@ The sheet includes Taobao links tested by the author. These stores are not neces
 - Whether choosing TMR or Hall-effect sticks, **make sure to buy the DS5 (DualSense) version**.
 - Any version of potentiometer sticks can be used. If an axis turns out inverted after assembly, simply enable Axis Invert on the "Joysticks" page of the web configurator.
 
-### 1.4 Soldering & Board Cleaning
+### 1.4 Button Flex Cable Selection
+
+This mainboard must be paired with a compatible button flex cable:
+
+1. **Original PS4 conductive rubber flex cable** (mates with the 19-pin gold-finger pads on the front)
+2. **Huaminglou (花明楼) V2.1 flex cable** / **V3SU flex cable**
+
+   ![Huaminglou DS4 FPC AIO V2.1 Flex Cable](images/花明楼排线.png)
+
+3. **Open-source flex cable**: [ProShock ps4 FPC Open-Source Flex Cable (OSHWHub)](https://oshwhub.com/helloworldztr/project_vedmiblb) by [helloworldztr](https://oshwhub.com/helloworldztr)
+
+> **Testing Note**: The author has **only physically tested the Huaminglou V2.1 flex cable**. All other options (original flex cable, V3SU, and ProShock) have not been tested on real hardware—please verify pinout and compatibility before use.
+
+### 1.5 Soldering & Board Cleaning
 
 - A **hot plate paired with a soldering iron** is recommended for assembling this board.
 - After soldering, clean flux residue using **99% industrial alcohol** (or 99% anhydrous ethanol / IPA) with a **cleaning sponge**. Flux remover (board wash) is not recommended because some formulations may be toxic; work in a ventilated area and keep away from open flames.
@@ -50,12 +63,12 @@ The sheet includes Taobao links tested by the author. These stores are not neces
 
 ![BOOT1 0Ω resistor position](images/boot1-0ohm.jpg)
 
-### 1.5 Pre-Power-Up Checks
+### 1.6 Pre-Power-Up Checks
 
 - Before applying power, always check for a short between **VCC and GND** using the continuity (buzzer) mode of a multimeter.
 - Every button has a dedicated test pad so you can check for pin-to-pin solder bridges.
 
-### 1.6 Soldering Troubleshooting
+### 1.7 Soldering Troubleshooting
 
 **No response after power-up**
 
