@@ -1,7 +1,17 @@
 {
-  "updated": "2026-10-23T23:22:13+08:00",
+  "updated": "2026-12-04T18:28:00+08:00",
   "repo": "P1nkDog/8khz-ds4-gamepad-ch32v307",
   "firmwares": [
+    {
+      "tag": "v0.2.0",
+      "name": "v0.2.0",
+      "file": "8khz-ds4-gamepad-ch32v307-V0.2.0.bin",
+      "size": 35428,
+      "sha256": "a7541bc78b05bd4d26a76b825888a5c8c955ac86a0913d74d5fd1481fa3f309c",
+      "date": "2026-12-04",
+      "notes": "",
+      "prerelease": false
+    },
     {
       "tag": "v0.1.0",
       "name": "v0.1.0",
