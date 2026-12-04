@@ -1,6 +1,6 @@
 # 按键 (R3/PE1)端到端延迟逻辑分析仪报告 — `1k-jit-BUTTON-f1b7011d7d2defe9a3ef4ca4cb021bf2d0d78bc2`
 
-- **原始文件**：`D:\project\逻辑分析仪\分析\摇杆采样\261204\1k-jit-BUTTON-f1b7011d7d2defe9a3ef4ca4cb021bf2d0d78bc2.sr`
+- **原始文件**：[`docs/data/latency_261204/1k-jit-BUTTON-f1b7011d.sr`](https://github.com/P1nkDog/ds4-gamepad-configurator/blob/main/docs/data/latency_261204/1k-jit-BUTTON-f1b7011d.sr)
 - **测试目标**：`button`（按键 (R3/PE1)）
 - **采样率 / 时长**：`100.0 MHz` / `10.000 s`（`1,000,000,000` 点）
 - **通道识别**：`BTN5(方波)=D0` · `BTN6(组包)=D1` · `BTN7(ACK-R3)=D2` · `BTN8(ACK节拍)=D3`

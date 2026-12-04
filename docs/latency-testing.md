@@ -27,7 +27,7 @@
 2. **逻辑分析仪 / 示波器**
    - **逻辑分析仪**：[CH32H417WEU6 USB 3.0 逻辑分析仪](https://github.com/P1nkDog/U3LogicAnalyzer-WEU6)（支持 100 MHz 采样率、10 s 连续流式采集 `.sr`）。
    - **示波器**：用于直接捕获激励信号与 `EP1 IN ACK` 锁存沿的微秒级波形、抖动与边界情况验证。
-3. **自动化分析与出图工具链（`tools/latency_benchmark/`）**
+3. **自动化分析与出图工具链（[`tools/latency_benchmark/`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/tree/master/tools/latency_benchmark)）**
    - Python 脚本自动完成 `.sr` 流式解析、按键/摇杆边沿配对、P50/P95/P99/Max 统计与高分辨率图表绘制。
 
 ---
@@ -92,7 +92,7 @@ python tools/latency_benchmark/compare_runs.py tools/local/captures/button_r3_8k
 
 ### 4.2 原始 `.sr` 波形与分析明细下载
 
-所有原始采集文件（sigrok `.sr`、PulseView 会话 `.pvs`）及脚本解析产物（`summary.json`、`e2e_events.csv`、`report.md`）均已随文档存放在 `docs/data/latency_261204/` 目录下，可直接下载并用 PulseView 打开或使用 `analyze_sr.py` 复现验证：
+所有原始采集文件（sigrok `.sr`、PulseView 会话 `.pvs`）及脚本解析产物（`summary.json`、`e2e_events.csv`、`report.md`）均已随文档存放在 [`docs/data/latency_261204/`](https://github.com/P1nkDog/ds4-gamepad-configurator/tree/main/docs/data/latency_261204) 目录下，可直接下载并用 PulseView 打开或使用 [`analyze_sr.py`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/tools/latency_benchmark/analyze_sr.py) 复现验证：
 
 | 测试组 | 原始波形 (`.sr`) | PulseView 会话 (`.pvs`) | 统计摘要 (`.json`) | 逐帧事件明细 (`.csv`) |
 |---|---|---|---|---|

@@ -26,7 +26,7 @@ This guide covers the **hardware probe latency measurement tools, test wiring & 
 2. **Logic Analyzer / Oscilloscope**:
    - **Logic Analyzer**: [CH32H417WEU6 USB 3.0 Logic Analyzer](https://github.com/P1nkDog/U3LogicAnalyzer-WEU6) (100 MHz, 10 s streaming `.sr` capture).
    - **Oscilloscope**: Direct microsecond-level verification of stimulus edges, `EP1 IN ACK` latch timing, and jitter.
-3. **Python Analysis Suite (`tools/latency_benchmark/`)**: Automated `.sr` parsing, edge pairing, percentile statistics, and high-DPI chart generation.
+3. **Python Analysis Suite ([`tools/latency_benchmark/`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/tree/master/tools/latency_benchmark))**: Automated `.sr` parsing, edge pairing, percentile statistics, and high-DPI chart generation.
 
 ---
 
@@ -78,7 +78,7 @@ The following 4 datasets were captured on firmware commit `f1b7011d` with **JIT 
 
 ### 4.2 Raw `.sr` Captures & Verification Files
 
-All raw captures (sigrok `.sr`, PulseView `.pvs`) and parsed outputs (`summary.json`, `e2e_events.csv`) are stored under `docs/data/latency_261204/` for download and independent verification via PulseView or `analyze_sr.py`:
+All raw captures (sigrok `.sr`, PulseView `.pvs`) and parsed outputs (`summary.json`, `e2e_events.csv`) are stored under [`docs/data/latency_261204/`](https://github.com/P1nkDog/ds4-gamepad-configurator/tree/main/docs/data/latency_261204) for download and independent verification via PulseView or [`analyze_sr.py`](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307/blob/master/tools/latency_benchmark/analyze_sr.py):
 
 | Run | Raw Capture (`.sr`) | PulseView Session (`.pvs`) | Summary (`.json`) | Event Log (`.csv`) |
 |---|---|---|---|---|

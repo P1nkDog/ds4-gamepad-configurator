@@ -1,5 +1,5 @@
 {
-  "source_file": "D:\\project\\逻辑分析仪\\分析\\摇杆采样\\261204\\8k-jit-STICK-f1b7011d7d2defe9a3ef4ca4cb021bf2d0d78bc2.sr",
+  "source_file": "docs/data/latency_261204/8k-jit-STICK-f1b7011d.sr",
   "capture_name": "8k-jit-STICK-f1b7011d7d2defe9a3ef4ca4cb021bf2d0d78bc2",
   "target": "stick",
   "samplerate_hz": 100000000.0,
