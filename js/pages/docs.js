@@ -103,6 +103,96 @@ function collectDocRoutes(manifest) {
     return { knownFiles, fileToDocId };
 }
 
+/** 当前打开的图片灯箱（同一时刻仅保留一个实例） */
+let lightboxEl = null;
+/** 灯箱的 Esc 监听器引用，关闭时必须移除，避免事件泄漏 */
+let lightboxKeyHandler = null;
+
+/**
+ * 关闭图片灯箱：移除 DOM、解绑 keydown、清空引用
+ */
+export function closeImageLightbox() {
+    if (lightboxKeyHandler) {
+        document.removeEventListener('keydown', lightboxKeyHandler);
+        lightboxKeyHandler = null;
+    }
+    if (lightboxEl && lightboxEl.parentNode) {
+        lightboxEl.parentNode.removeChild(lightboxEl);
+    }
+    lightboxEl = null;
+    document.documentElement.classList.remove('is-lightbox-open');
+}
+
+/**
+ * 打开图片灯箱（全屏磨砂遮罩 + 居中放大 + alt 图注）
+ *
+ * 关闭方式：点击遮罩空白处 / 点击右上角 × / 按 Esc（三者均会彻底移除节点与监听）。
+ * 文本一律用 textContent 赋值，不拼接 HTML，杜绝图注带来的 XSS。
+ * @param {string} src - 图片地址（已由渲染器做过安全校验）
+ * @param {string} [alt] - 图注文本
+ */
+export function openImageLightbox(src, alt = '') {
+    if (!src) return;
+    // 已有实例先清理，保证同一时刻只存在一个灯箱
+    closeImageLightbox();
+
+    const caption = String(alt || '').trim();
+
+    const overlay = document.createElement('div');
+    overlay.className = 'docs-lightbox-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', caption || 'Image preview');
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'docs-lightbox-close';
+    closeBtn.setAttribute('aria-label', 'Close');
+    closeBtn.textContent = '×';
+
+    const figure = document.createElement('figure');
+    figure.className = 'docs-lightbox-figure';
+
+    const img = document.createElement('img');
+    img.className = 'docs-lightbox-img';
+    img.src = src;
+    img.alt = caption;
+    figure.appendChild(img);
+
+    if (caption) {
+        const cap = document.createElement('figcaption');
+        cap.className = 'docs-lightbox-caption';
+        cap.textContent = caption;
+        figure.appendChild(cap);
+    }
+
+    overlay.appendChild(closeBtn);
+    overlay.appendChild(figure);
+    document.body.appendChild(overlay);
+    lightboxEl = overlay;
+    document.documentElement.classList.add('is-lightbox-open');
+
+    // 点击遮罩空白区域关闭（点在图/图注上不关闭）
+    overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) closeImageLightbox();
+    });
+    closeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeImageLightbox();
+    });
+
+    lightboxKeyHandler = (e) => {
+        if (e.key === 'Escape' || e.key === 'Esc') {
+            e.preventDefault();
+            closeImageLightbox();
+        }
+    };
+    document.addEventListener('keydown', lightboxKeyHandler);
+
+    // 焦点交给关闭按钮，键盘用户可直接 Esc 退出
+    closeBtn.focus({ preventScroll: true });
+}
+
 /**
  * 复制文本到剪贴板（兼容无 Clipboard API 的环境）
  * @param {string} text
@@ -601,8 +691,16 @@ export function renderDocsPage(container, { preserveState = false } = {}) {
         await loadDoc(activeDocId);
     };
 
-    /** 内容区统一事件委托：卡片点击、错误重试、代码块复制、站内 .md 跳转、页内锚点 */
+    /** 内容区统一事件委托：卡片点击、图片放大、错误重试、代码块复制、站内 .md 跳转、页内锚点 */
     contentEl.addEventListener('click', async (e) => {
+        // 正文图片：点击放大（被 <a> 包裹时交给链接自身处理）
+        const mdImg = e.target.closest('.md-body img');
+        if (mdImg && !mdImg.closest('a')) {
+            e.preventDefault();
+            openImageLightbox(mdImg.currentSrc || mdImg.src, mdImg.alt || mdImg.title || '');
+            return;
+        }
+
         const cardBtn = e.target.closest('.docs-card[data-doc-id]');
         if (cardBtn && manifestData) {
             renderDetailView(manifestData, cardBtn.dataset.docId);
