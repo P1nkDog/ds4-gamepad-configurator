@@ -72,7 +72,7 @@ const PROFILE_NAME_MAX_BYTES = PROFILE_NAME_BYTES - 1;
 // 默认配置名（"配置 N"）直接复用 profile_io.js 导出的同一份常量，
 // 避免两处各写一份字符串后悄悄不一致。
 
-const APP_VERSION = 'v0.1.0';
+const APP_VERSION = 'v0.2.0';
 const MSP_REBOOT_MAGIC = 0x52; // 'R'（与固件 msp_protocol.h 一致）
 
 const POLL_RATE_NAMES = ['250 Hz', '500 Hz', '1000 Hz', '2000 Hz', '4000 Hz', '8000 Hz'];
