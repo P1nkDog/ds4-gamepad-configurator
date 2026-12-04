@@ -2,7 +2,7 @@
 
 基于 CH32V307 的 8kHz DS4 手柄配套网页工具。纯浏览器端运行，无需安装、无需后端——用 **Web Serial** 配置参数，用 **WebUSB** 烧录固件。
 
-`v0.1.0` · **在线版：** <https://p1nkdog.github.io/ds4-gamepad-configurator/> · 配套固件：[8khz-ds4-gamepad-ch32v307](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307)
+`v0.2.0` · **在线版：** <https://p1nkdog.github.io/ds4-gamepad-configurator/> · 配套固件：[8khz-ds4-gamepad-ch32v307](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307)
 
 [English](./README.md) | 中文
 

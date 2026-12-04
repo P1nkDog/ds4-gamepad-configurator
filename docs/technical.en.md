@@ -1,6 +1,6 @@
 # DS4 Gamepad Configurator - Technical Documentation
 
-> Version: v0.1.0 · Last Updated: 2026-10-24
+> Version: v0.2.0 · Last Updated: 2026-12-04
 > This document describes the complete implementation of the web configurator, including architecture, protocols, data models, and known limitations.
 
 ---

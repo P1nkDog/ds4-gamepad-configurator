@@ -2,7 +2,7 @@
 
 Browser-based configurator for the CH32V307 8 kHz DS4 gamepad. No install, no backend — configure over **Web Serial**, flash firmware over **WebUSB**.
 
-`v0.1.0` · **Live:** <https://p1nkdog.github.io/ds4-gamepad-configurator/> · Companion firmware: [8khz-ds4-gamepad-ch32v307](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307)
+`v0.2.0` · **Live:** <https://p1nkdog.github.io/ds4-gamepad-configurator/> · Companion firmware: [8khz-ds4-gamepad-ch32v307](https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307)
 
 English | [中文](./README.zh-CN.md)
 
