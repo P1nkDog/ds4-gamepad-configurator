@@ -17,27 +17,30 @@ export function renderHomePage(container) {
     container.innerHTML = `
         <div class="content-area">
             <div class="welcome-page">
-                <div class="welcome-logo">
-                    <img src="images/p1nkd.png" alt="P1NKD">
+                <div class="welcome-main">
+                    <div class="welcome-logo">
+                        <img src="images/p1nkd.png" alt="P1NKD">
+                    </div>
+                    <div class="welcome-buttons">
+                        <a class="btn-github" href="https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307"
+                           target="_blank" rel="noopener noreferrer" title="${t('home.hardwareTitle')}">
+                            <div class="icon">${GITHUB_SVG}</div>
+                            <div class="cube">
+                                <span class="side front">${t('home.hardware')}</span>
+                                <span class="side top">${t('home.onGithub')}</span>
+                            </div>
+                        </a>
+                        <a class="btn-github" href="https://github.com/P1nkDog/ds4-gamepad-configurator"
+                           target="_blank" rel="noopener noreferrer" title="${t('home.webSourceTitle')}">
+                            <div class="icon">${GITHUB_SVG}</div>
+                            <div class="cube">
+                                <span class="side front">${t('home.webSource')}</span>
+                                <span class="side top">${t('home.onGithub')}</span>
+                            </div>
+                        </a>
+                    </div>
                 </div>
-                <div class="welcome-buttons">
-                    <a class="btn-github" href="https://github.com/P1nkDog/8khz-ds4-gamepad-ch32v307"
-                       target="_blank" rel="noopener noreferrer">
-                        <div class="icon">${GITHUB_SVG}</div>
-                        <div class="cube">
-                            <span class="side front">${t('home.hardware')}</span>
-                            <span class="side top">${t('home.onGithub')}</span>
-                        </div>
-                    </a>
-                    <a class="btn-github" href="https://github.com/P1nkDog/ds4-gamepad-configurator"
-                       target="_blank" rel="noopener noreferrer" title="${t('home.webSourceTitle')}">
-                        <div class="icon">${GITHUB_SVG}</div>
-                        <div class="cube">
-                            <span class="side front">${t('home.webSource')}</span>
-                            <span class="side top">${t('home.onGithub')}</span>
-                        </div>
-                    </a>
-                </div>
+                <div class="welcome-footer">developed by <a class="welcome-author-link" href="https://github.com/P1nkDog" target="_blank" rel="noopener noreferrer">P1nkDog</a></div>
             </div>
         </div>
     `;

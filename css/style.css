@@ -652,12 +652,20 @@ body {
   }
 }
 
-/* GitHub 翻转按钮（保留原立方体交互，去掉粗边框） */
+/* GitHub 翻转按钮（正面文案 ⇄ 悬停翻出 on github）
+   几何约定：cube 与 side 严格同宽同高（226×46），半径 r = 高度 / 2 = 23px；
+   两个面都以 cube 中心为基准做 px 级 translateZ，翻转 90° 后文字仍严格居中。
+   不使用 perspective：正交投影下面与窗口等宽，粉色面不会撑出圆角被裁切。 */
 .btn-github {
+  --gh-cube-w: 226px;
+  --gh-cube-h: 46px;
+  --gh-cube-r: 23px;
+
   display: flex;
+  align-items: center;
   border: 1px solid var(--border);
   width: fit-content;
-  height: fit-content;
+  height: var(--gh-cube-h);
   cursor: pointer;
   text-decoration: none;
   background: var(--surface-raised);
@@ -673,21 +681,28 @@ body {
 }
 
 .btn-github .icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  flex: none;
   background-color: transparent;
-  padding: 12px 12px 7px 12px;
+  padding: 0 10px 0 15px;
 }
 
 .btn-github .icon svg {
-  width: 23px;
-  height: 23px;
+  width: 22px;
+  height: 22px;
   display: block;
 }
 
 .btn-github .cube {
-  transition: all 0.4s;
+  position: relative;
+  flex: none;
+  width: var(--gh-cube-w);
+  height: var(--gh-cube-h);
   transform-style: preserve-3d;
-  width: 190px;
-  height: 20px;
+  transition: transform 0.45s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .btn-github:hover .cube {
@@ -696,27 +711,30 @@ body {
 
 .btn-github .side {
   position: absolute;
-  height: 45px;
-  width: 190px;
+  inset: 0;
   display: flex;
-  font-size: 0.78em;
   justify-content: center;
   align-items: center;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  padding: 0 14px;
+  font-size: 15px;
+  line-height: 1;
+  letter-spacing: 0.05em;
   font-weight: 600;
+  text-transform: uppercase;
+  white-space: nowrap;
+  backface-visibility: hidden;
 }
 
 .btn-github .top {
   background: var(--accent);
   color: #fff;
-  transform: rotateX(-90deg) translate3d(0, 12.5px, 2em);
+  transform: rotateX(-90deg) translateZ(var(--gh-cube-r));
 }
 
 .btn-github .front {
   background: var(--accent);
   color: #fff;
-  transform: translate3d(0, 0, 1em);
+  transform: translateZ(var(--gh-cube-r));
 }
 
 /* ============================================================
@@ -724,17 +742,32 @@ body {
    ============================================================ */
 .welcome-page {
   flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding-bottom: 6px;
+}
+
+/* 主体（字标 + 按钮）吃掉剩余高度并垂直居中，署名自然沉底，
+   不用绝对定位，窄屏/矮屏下不会与按钮重叠 */
+.welcome-main {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 44px;
-  text-align: center;
   padding-bottom: 4vh;
 }
 
+/* 字标原图 3031×950（左右含约 1.95% 透明留白，可忽略）；
+   桌面端取 400px，窄屏断点另收窄到 275px 与单按钮同宽 */
 .welcome-logo img {
-  width: 340px;
+  width: 400px;
   max-width: 100%;
   height: auto;
 }
@@ -750,6 +783,36 @@ body {
   gap: 20px;
   flex-wrap: wrap;
   justify-content: center;
+}
+
+/* 底部署名：克制的中性灰，作者名为品牌粉可点击 */
+.welcome-footer {
+  flex: none;
+  margin-top: auto;
+  padding-top: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  color: var(--text-tertiary);
+}
+
+.welcome-author-link {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+  transition: color 0.18s ease, border-bottom-color 0.18s ease;
+}
+
+.welcome-author-link:hover {
+  color: var(--accent-hover);
+  border-bottom-color: var(--accent-hover);
+}
+
+.welcome-author-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 
 /* ============================================================
@@ -3439,6 +3502,16 @@ body {
 
   .content-area {
     padding: 16px 14px 12px;
+  }
+
+  .welcome-main {
+    gap: 32px;
+    padding-bottom: 3vh;
+  }
+
+  /* 窄屏：字标与纵向堆叠后的单按钮同宽（275px），避免撑满全屏 */
+  .welcome-logo img {
+    width: 275px;
   }
 
   .welcome-buttons {

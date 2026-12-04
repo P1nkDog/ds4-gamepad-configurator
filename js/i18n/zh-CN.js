@@ -37,9 +37,10 @@ export default {
         ack: '我知道了',
     },
     home: {
-        hardware: '主板硬件',
-        webSource: '网页源码',
-        webSourceTitle: '网页源码仓库',
+        hardware: '主板与固件',
+        hardwareTitle: '主板与固件仓库',
+        webSource: '网页配置器',
+        webSourceTitle: '网页配置器仓库',
         onGithub: 'on github',
     },
     docs: {

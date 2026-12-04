@@ -37,8 +37,9 @@ export default {
         ack: 'Got it',
     },
     home: {
-        hardware: 'Hardware',
-        webSource: 'Web Source',
+        hardware: 'Board & Firmware',
+        hardwareTitle: 'Board & Firmware Repository',
+        webSource: 'Web Configurator',
         webSourceTitle: 'Web Configurator Repository',
         onGithub: 'on github',
     },
